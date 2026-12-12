@@ -64,7 +64,6 @@ const ID_NEW: usize = 1001;
 const ID_OPEN: usize = 1002;
 const ID_SAVE: usize = 1003;
 const ID_SAVEAS: usize = 1004;
-const ID_EXIT: usize = 1005;
 const ID_HELP: usize = 1006;
 const ID_DARK: usize = 1008;
 const ID_WRAP: usize = 1009;
@@ -75,13 +74,16 @@ const ID_PASTE: usize = 2002;
 const ID_SELECTALL: usize = 2003;
 const ID_TO_HEX: usize = 1017;
 const ID_TO_TEXT: usize = 1018;
+const ID_SHOW_STATS: usize = 1014;
+const ID_UNDO: usize = 1015;
+const ID_NEXT_CHUNK: usize = 1022;
+const ID_PREV_CHUNK: usize = 1023;
 const ID_NEW_TAB: usize = 1020;
 const ID_CLOSE_TAB: usize = 1021;
 const ID_TAB_BASE: usize = 3000;
 const ID_TAB_CLOSE_BASE: usize = 3100;
 const ID_TAB_NEW: usize = 3999;
-const ID_SHOW_STATS: usize = 1014;
-const ID_UNDO: usize = 1015;
+const EM_SETLIMITTEXT: UINT = 0x00C5;
 const EN_CHANGE: usize = 0x300;
 const EN_VSCROLL: usize = 0x402;
 const TPM_RETURNCMD: UINT = 0x0100;
@@ -147,6 +149,7 @@ struct Tab { file: String, text: String, enc_hex: bool, virtual_mode: bool, file
 static mut TABS: Vec<Tab> = Vec::new();
 static mut CUR_TAB: usize = 0;
 static mut TAB_BTNS: Vec<HWND> = Vec::new();
+static mut LAST_GUTTER_LINES: usize = usize::MAX;
 static mut BRUSH_DARK: HBRUSH = null_mut();
 static mut BRUSH_LIGHT: HBRUSH = null_mut();
 static mut BRUSH_GUTTER: HBRUSH = null_mut();
@@ -197,31 +200,53 @@ fn save_chunk_to_temp_then_replace() -> bool {
         false
     }
 }
-fn format_code(txt: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    let mut indent: i32 = 0;
-    let mut prev_empty = false;
-    for raw in txt.lines() {
-        let mut line = raw.replace('\t', "    ");
-        while line.ends_with(' ') { line.pop(); }
-        let trimmed = line.trim_start().to_string();
-        if trimmed.is_empty() { if prev_empty { continue; } prev_empty = true; out.push(String::new()); continue; }
-        prev_empty = false;
-        let mut cur = indent;
-        let low = trimmed.to_lowercase();
-        if trimmed.starts_with('}') || trimmed.starts_with(')') || trimmed.starts_with(']') || low.starts_with("else") || low.starts_with("elif") || low.starts_with("except") || low.starts_with("finally") || low.starts_with("case ") { cur = (cur - 1).max(0); }
-        let mut indented = String::new();
-        for _ in 0..cur { indented.push_str("    "); }
-        indented.push_str(&trimmed);
-        out.push(indented);
-        if trimmed.ends_with('{') || trimmed.ends_with(':') || trimmed.ends_with('(') || trimmed.ends_with('[') { indent = cur + 1; } else { indent = cur; }
-    }
-    let mut res = out.join("\r\n");
-    if txt.ends_with('\n') { res.push_str("\r\n"); }
-    res
-}
+fn file_ext() -> String { unsafe { let f = CUR_FILE.clone(); let base = f.rsplit(|c| c == '\\' || c == '/').next().unwrap_or(""); if let Some(dot) = base.rfind('.') { return base[dot + 1..].to_lowercase(); } String::new() } }
+fn indent_str(n: i32) -> String { let mut s = String::new(); for _ in 0..n.max(0) { s.push_str("    "); } s }
+fn clean_line(raw: &str) -> String { let mut line = raw.replace('\t', "    "); while line.ends_with(' ') || line.ends_with('\r') { line.pop(); } line }
+fn is_void_tag(tag: &str) -> bool { matches!(tag, "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "param" | "source" | "track" | "wbr") }
+fn tidy_html_tag(line: &str) -> String { let mut out = String::new(); let mut q: Option<char> = None; let mut prev_space = false; let chars: Vec<char> = line.chars().collect(); let mut i = 0; while i < chars.len() { let c = chars[i]; if let Some(quote) = q { out.push(c); if c == quote { q = None; } i += 1; continue; } if c == '"' || c == '\'' { q = Some(c); out.push(c); prev_space = false; i += 1; continue; } if c == '=' { while out.ends_with(' ') { out.pop(); } out.push('='); i += 1; while i < chars.len() && chars[i] == ' ' { i += 1; } prev_space = false; continue; } if c == ' ' { if !prev_space { out.push(' '); prev_space = true; } i += 1; continue; } prev_space = false; out.push(c); i += 1; } out.trim().to_string() }
+fn format_html(txt: &str) -> String {
+    let mut split = String::new(); let mut chars = txt.chars().peekable(); while let Some(c) = chars.next() { split.push(c); if c == '>' { if let Some(&n) = chars.peek() { if n == '<' { split.push('\n'); } } } }
+    let mut out: Vec<String> = Vec::new(); let mut indent: i32 = 0; let mut in_pre = false; let mut prev_empty = false;
+    for raw in split.lines() { let trimmed = clean_line(raw).trim().to_string(); if trimmed.is_empty() { if prev_empty { continue; } prev_empty = true; out.push(String::new()); continue; } prev_empty = false; if in_pre { out.push(trimmed.clone()); if trimmed.to_lowercase().contains("</pre") { in_pre = false; } continue; } if trimmed.to_lowercase().contains("<pre") && !trimmed.to_lowercase().contains("</pre") { out.push(format!("{}{}", indent_str(indent), tidy_html_tag(&trimmed))); in_pre = true; continue; } let low = trimmed.to_lowercase(); let is_close = low.starts_with("</"); let mut cur = indent; if is_close { cur = (cur - 1).max(0); }
+        let mut tag = String::new(); if trimmed.starts_with('<') && !is_close { let body: String = trimmed.chars().skip(1).take_while(|c| !c.is_whitespace() && *c != '>' && *c != '/').collect(); tag = body.to_lowercase(); } let self_close = trimmed.ends_with("/>"); let has_close_same_line = { let open = trimmed.matches('<').count(); let close = trimmed.matches("</").count(); open > 0 && close > 0 && !is_close };
+        out.push(format!("{}{}", indent_str(cur), tidy_html_tag(&trimmed)));
+        if is_close { indent = cur; } else if !self_close && !is_void_tag(&tag) && !has_close_same_line && trimmed.starts_with('<') && trimmed.ends_with('>') && !trimmed.starts_with("<!--") && !trimmed.starts_with("<!") { indent = cur + 1; } else { indent = cur; } }
+    let mut res = out.join("\r\n"); if txt.ends_with('\n') { res.push_str("\r\n"); } res }
+fn format_python(txt: &str) -> String {
+    let mut out: Vec<String> = Vec::new(); let mut indent: i32 = 0; let mut prev_empty = false; let mut paren: i32 = 0;
+    for raw in txt.lines() { let line = clean_line(raw); let trimmed = line.trim().to_string(); if trimmed.is_empty() { if prev_empty { continue; } prev_empty = true; out.push(String::new()); continue; } prev_empty = false;
+        let mut cur = indent; let low = trimmed.to_lowercase(); if paren == 0 && (low.starts_with("elif ") || low.starts_with("elif:") || low.starts_with("else:") || low.starts_with("except") || low.starts_with("finally:") || low.starts_with("except:")) { cur = (cur - 1).max(0); }
+        let mut shown = String::new(); for _ in 0..cur { shown.push_str("    "); } shown.push_str(&trimmed); out.push(shown);
+        let mut d: i32 = 0; let mut in_s: Option<char> = None; for ch in trimmed.chars() { if let Some(q) = in_s { if ch == q { in_s = None; } continue; } if ch == '"' || ch == '\'' { in_s = Some(ch); continue; } if ch == '(' || ch == '[' || ch == '{' { d += 1; } if ch == ')' || ch == ']' || ch == '}' { d -= 1; } } paren = (paren + d).max(0);
+        if paren > 0 { indent = cur + 1; } else if trimmed.ends_with(':') && !trimmed.ends_with("::") { indent = cur + 1; } else if trimmed.ends_with('\\') { indent = cur + 1; } else { indent = cur; } }
+    let mut res = out.join("\r\n"); if txt.ends_with('\n') { res.push_str("\r\n"); } res }
+fn format_css(txt: &str) -> String {
+    let mut s = txt.replace('\t', "    "); s = s.replace('{', " {\n"); s = s.replace('}', "\n}\n"); s = s.replace(';', ";\n");
+    let mut out: Vec<String> = Vec::new(); let mut indent: i32 = 0; let mut prev_empty = false;
+    for raw in s.lines() { let mut trimmed = clean_line(raw).trim().to_string(); if trimmed.is_empty() { if prev_empty { continue; } prev_empty = true; out.push(String::new()); continue; } prev_empty = false;
+        let mut cur = indent; if trimmed.starts_with('}') { cur = (cur - 1).max(0); }
+        if trimmed.contains(':') && !trimmed.ends_with('{') && !trimmed.starts_with('@') { let parts: Vec<&str> = trimmed.splitn(2, ':').collect(); if parts.len() == 2 { trimmed = format!("{}: {}", parts[0].trim(), parts[1].trim()); } }
+        while trimmed.ends_with(" ;") { trimmed.pop(); trimmed.pop(); trimmed.push(';'); }
+        out.push(format!("{}{}", indent_str(cur), trimmed));
+        if trimmed.ends_with('{') { indent = cur + 1; } else { indent = cur; } }
+    let mut res = out.join("\r\n"); if txt.ends_with('\n') { res.push_str("\r\n"); } res }
+fn format_brace(txt: &str) -> String {
+    let mut out: Vec<String> = Vec::new(); let mut indent: i32 = 0; let mut prev_empty = false; let mut in_block_comment = false;
+    for raw in txt.lines() { let line = clean_line(raw); let trimmed = line.trim().to_string(); if trimmed.is_empty() { if prev_empty { continue; } prev_empty = true; out.push(String::new()); continue; } prev_empty = false;
+        if in_block_comment { out.push(format!("{}{}", indent_str(indent), trimmed)); if trimmed.contains("*/") { in_block_comment = false; } continue; }
+        if trimmed.starts_with("/*") && !trimmed.contains("*/") { out.push(format!("{}{}", indent_str(indent), trimmed)); in_block_comment = true; continue; }
+        let mut cur = indent; let low = trimmed.to_lowercase();
+        if trimmed.starts_with('}') || trimmed.starts_with(')') || trimmed.starts_with(']') { cur = (cur - 1).max(0); }
+        if low.starts_with("else") || low.starts_with("catch") { cur = (cur - 1).max(0); }
+        let mut shown = String::new(); for _ in 0..cur { shown.push_str("    "); } shown.push_str(&trimmed); out.push(shown);
+        let mut delta: i32 = 0; let mut in_s: Option<char> = None; let mut in_line_comment = false; let chars: Vec<char> = trimmed.chars().collect(); let mut i = 0; while i < chars.len() { let c = chars[i]; if in_line_comment { break; } if let Some(q) = in_s { if c == '\\' { i += 2; continue; } if c == q { in_s = None; } i += 1; continue; } if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' { in_line_comment = true; break; } if c == '"' || c == '\'' { in_s = Some(c); i += 1; continue; } if c == '{' || c == '(' || c == '[' { delta += 1; } if c == '}' || c == ')' || c == ']' { delta -= 1; } i += 1; }
+        indent = (cur + delta).max(0); }
+    let mut res = out.join("\r\n"); if txt.ends_with('\n') { res.push_str("\r\n"); } res }
+fn format_generic(txt: &str) -> String { let mut out: Vec<String> = Vec::new(); let mut prev_empty = false; for raw in txt.lines() { let line = clean_line(raw); let trimmed = line.trim_end().to_string(); if trimmed.trim().is_empty() { if prev_empty { continue; } prev_empty = true; out.push(String::new()); continue; } prev_empty = false; out.push(trimmed); } let mut res = out.join("\r\n"); if txt.ends_with('\n') { res.push_str("\r\n"); } res }
+fn format_code(txt: &str) -> String { match file_ext().as_str() { "html" | "htm" | "xml" | "xhtml" => format_html(txt), "py" | "pyw" => format_python(txt), "css" | "scss" | "less" => format_css(txt), "rs" | "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "java" | "js" | "mjs" | "ts" | "tsx" | "jsx" | "go" | "cs" | "php" | "swift" | "kt" | "kts" | "dart" | "lua" | "rb" => format_brace(txt), _ => format_generic(txt), } }
 fn do_format_all() { unsafe { if VIRTUAL_MODE { MessageBoxW(MAIN_HWND, to_wide("Format disabled in Virtual Mode").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); return; } if IN_FORMAT { return; } IN_FORMAT = true; let mut s = 0usize; let mut e = 0usize; SendMessageW(EDIT_HWND, EM_GETSEL, &mut s as *mut usize as WPARAM, &mut e as *mut usize as LPARAM); let formatted = format_code(&get_text()); set_text(&formatted); let pos = s.min(formatted.len()); SendMessageW(EDIT_HWND, EM_SETSEL, pos as WPARAM, pos as LPARAM); IN_FORMAT = false; clear_undo(); refresh_all(); } }
-fn update_gutter() { unsafe { if VIRTUAL_MODE { let txt = get_text(); let mut s = String::new(); let n = txt.lines().count().max(1); for i in 0..n { if i > 0 { s.push_str("\r\n"); } s.push_str(&format!("~{}", i + 1)); } SendMessageW(GUTTER_HWND, WM_SETTEXT, 0, to_wide(&s).as_ptr() as LPARAM); return; } let txt = get_text(); let per: usize = if WRAP { ((CLIENT_W - 80) / 8).max(20) as usize } else { usize::MAX }; let mut s = String::new(); let mut first = true; if txt.is_empty() { s = "1".to_string(); } else { for (idx, line) in txt.lines().enumerate() { let len = line.chars().count(); let segs: usize = if WRAP { ((len + per - 1) / per).max(1) } else { 1 }; for _ in 0..segs { if !first { s.push_str("\r\n"); } first = false; s.push_str(&(idx + 1).to_string()); } } if txt.ends_with('\n') { s.push_str("\r\n"); s.push_str(&(txt.lines().count() + 1).to_string()); } } SendMessageW(GUTTER_HWND, WM_SETTEXT, 0, to_wide(&s).as_ptr() as LPARAM); } }
+fn update_gutter() { unsafe { if VIRTUAL_MODE { let txt = get_text(); let n = txt.lines().count().max(1); if n == LAST_GUTTER_LINES { return; } LAST_GUTTER_LINES = n; let mut s = String::new(); for i in 0..n { if i > 0 { s.push_str("\r\n"); } s.push_str(&format!("~{}", i + 1)); } SendMessageW(GUTTER_HWND, WM_SETTEXT, 0, to_wide(&s).as_ptr() as LPARAM); return; } let txt = get_text(); let n_lines = txt.matches('\n').count() + 1; if n_lines == LAST_GUTTER_LINES && n_lines >= 5000 { return; } LAST_GUTTER_LINES = n_lines; let per: usize = if WRAP && n_lines < 5000 { ((CLIENT_W - 80) / 8).max(20) as usize } else { usize::MAX }; let mut s = String::new(); let mut first = true; if txt.is_empty() { s = "1".to_string(); } else { for (idx, line) in txt.lines().enumerate() { let len = line.chars().count(); let segs: usize = if WRAP && n_lines < 5000 { ((len + per - 1) / per).max(1) } else { 1 }; for _ in 0..segs { if !first { s.push_str("\r\n"); } first = false; s.push_str(&(idx + 1).to_string()); } } if txt.ends_with('\n') { s.push_str("\r\n"); s.push_str(&(txt.lines().count() + 1).to_string()); } } SendMessageW(GUTTER_HWND, WM_SETTEXT, 0, to_wide(&s).as_ptr() as LPARAM); } }
 fn sync_gutter_scroll() { unsafe { let main_top = SendMessageW(EDIT_HWND, EM_GETFIRSTVISIBLELINE, 0, 0); let gut_top = SendMessageW(GUTTER_HWND, EM_GETFIRSTVISIBLELINE, 0, 0); let diff = main_top - gut_top; if diff != 0 { SendMessageW(GUTTER_HWND, EM_LINESCROLL, 0, diff); } } }
 fn update_status() { unsafe { let mut s = 0usize; let mut e = 0usize; SendMessageW(EDIT_HWND, EM_GETSEL, &mut s as *mut usize as WPARAM, &mut e as *mut usize as LPARAM); let line = SendMessageW(EDIT_HWND, EM_LINEFROMCHAR, s as WPARAM, 0) as i32; let line_start = SendMessageW(EDIT_HWND, EM_LINEINDEX, line as WPARAM, 0) as usize; let col = s - line_start; let mode = if VIRTUAL_MODE { format!("VIRTUAL {:.1} MB / {:.1} MB", CHUNK_START as f64 / 1048576.0, FILE_SIZE as f64 / 1048576.0) } else { "NORMAL".to_string() }; let enc = if ENC_HEX { "HEX" } else { "UTF-8" }; let status = format!("  Line {} Col {} | {} | {} | Wrap {} | {}", line + 1, col + 1, mode, if DARK { "Dark" } else { "Light" }, if WRAP { "ON" } else { "OFF" }, enc); SetWindowTextW(STATUS_HWND, to_wide(&status).as_ptr()); } }
 fn refresh_all() { update_gutter(); sync_gutter_scroll(); update_status(); }
@@ -260,23 +285,25 @@ fn do_find() {
 }
 fn get_sel_start() -> i32 { unsafe { let mut s: i32 = 0; let mut e: i32 = 0; SendMessageW(EDIT_HWND, EM_GETSEL, &mut s as *mut i32 as WPARAM, &mut e as *mut i32 as LPARAM); s } }
 fn set_sel_pos(pos: i32) { unsafe { let pp = if pos < 0 { 0 } else { pos }; SendMessageW(EDIT_HWND, EM_SETSEL, pp as WPARAM, pp as LPARAM); } }
-fn clear_undo() { unsafe { UNDO_STACK.clear(); LAST_TEXT = get_text(); } }
-fn record_change() { unsafe { if IN_UNDO { return; } let cur = get_text(); if cur == LAST_TEXT { return; } if cur.len() > 2000000 || LAST_TEXT.len() > 2000000 { LAST_TEXT = cur; UNDO_STACK.clear(); return; } let sel = get_sel_start(); UNDO_STACK.push(UndoEntry { text: std::mem::replace(&mut LAST_TEXT, cur), sel }); if UNDO_STACK.len() > 500 { UNDO_STACK.remove(0); } } }
+fn clear_undo() { unsafe { UNDO_STACK.clear(); LAST_TEXT = get_text(); LAST_GUTTER_LINES = usize::MAX; } }
+fn record_change() { unsafe { if IN_UNDO { return; } let cur = get_text(); if cur == LAST_TEXT { return; } if cur.len() > 500000 || LAST_TEXT.len() > 500000 { LAST_TEXT = cur; UNDO_STACK.clear(); return; } let sel = get_sel_start(); UNDO_STACK.push(UndoEntry { text: std::mem::replace(&mut LAST_TEXT, cur), sel }); if UNDO_STACK.len() > 500 { UNDO_STACK.remove(0); } } }
 fn do_undo_custom() { unsafe { if UNDO_STACK.is_empty() { return; } let prev = UNDO_STACK.pop().unwrap(); LAST_TEXT = prev.text.clone(); IN_UNDO = true; set_text(&prev.text); IN_UNDO = false; set_sel_pos(prev.sel); update_status(); } }
 fn do_convert_to_hex() { unsafe { if ENC_HEX { return; } let txt = get_text(); let bytes = txt.as_bytes().to_vec(); ENC_HEX = true; IN_FORMAT = true; IN_UNDO = true; set_text(&decode_bytes(&bytes)); IN_UNDO = false; IN_FORMAT = false; clear_undo(); update_status(); MessageBoxW(MAIN_HWND, to_wide("Converted to HEX. 16 bytes per line, like 41 42 43. Save now to save real bytes.").as_ptr(), to_wide("Convert").as_ptr(), MB_OK); } }
 fn do_convert_to_utf8() { unsafe { if !ENC_HEX { return; } let raw = encode_text(&get_text()); ENC_HEX = false; IN_FORMAT = true; IN_UNDO = true; set_text(&String::from_utf8_lossy(&raw).to_string()); IN_UNDO = false; IN_FORMAT = false; clear_undo(); update_status(); MessageBoxW(MAIN_HWND, to_wide("Converted to Text (UTF-8).").as_ptr(), to_wide("Convert").as_ptr(), MB_OK); } }
 fn show_stats() { unsafe { let txt = get_text(); let txt_bytes = txt.len(); let file_mb = FILE_SIZE as f64 / 1048576.0; let chunk_kb = if VIRTUAL_MODE { CHUNK_LEN / 1024 } else { txt_bytes as u64 / 1024 }; let mode = if VIRTUAL_MODE { "VIRTUAL (256KB chunk)" } else { "NORMAL" }; let enc = if ENC_HEX { "HEX" } else { "UTF-8" }; let msg = format!("File: {}\nFile size: {:.2} MB ({} bytes)\nMode: {}\nEncoding: {}\nText now in editor: {} bytes (~{} KB in RAM)\nChunk used: {} KB\nUndo steps: {}", if CUR_FILE.is_empty() { "(no file - new)".to_string() } else { CUR_FILE.clone() }, file_mb, FILE_SIZE, mode, enc, txt_bytes, txt_bytes / 1024, chunk_kb, UNDO_STACK.len()); MessageBoxW(MAIN_HWND, to_wide(&msg).as_ptr(), to_wide("File Info").as_ptr(), MB_OK); } }
+fn next_chunk() { unsafe { if !VIRTUAL_MODE { return; } if CHUNK_DIRTY { if !save_chunk_to_temp_then_replace() { MessageBoxW(MAIN_HWND, to_wide("Could not save this chunk before moving.").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); return; } } let next = CHUNK_START + CHUNK_LEN; if next >= FILE_SIZE { MessageBoxW(MAIN_HWND, to_wide("This is the last chunk of the file.").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); return; } CHUNK_START = next; load_chunk(); } }
+fn prev_chunk() { unsafe { if !VIRTUAL_MODE { return; } if CHUNK_DIRTY { if !save_chunk_to_temp_then_replace() { MessageBoxW(MAIN_HWND, to_wide("Could not save this chunk before moving.").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); return; } } if CHUNK_START == 0 { MessageBoxW(MAIN_HWND, to_wide("This is the first chunk of the file.").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); return; } CHUNK_START = CHUNK_START.saturating_sub(CHUNK_BYTES); load_chunk(); } }
 unsafe extern "system" fn search_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT { if msg == WM_CONTEXTMENU { return 0; } if msg == 0x0007 { let cur = get_search_text(); if cur == "Search..." { SendMessageW(hwnd, WM_SETTEXT, 0, to_wide("").as_ptr() as LPARAM); } return CallWindowProcW(OLD_SEARCH_PROC, hwnd, msg, wparam, lparam); } if msg == 0x0008 { let cur = get_search_text(); if cur.is_empty() { SendMessageW(hwnd, WM_SETTEXT, 0, to_wide("Search...").as_ptr() as LPARAM); } return CallWindowProcW(OLD_SEARCH_PROC, hwnd, msg, wparam, lparam); } if msg == 0x0100 && wparam == 65 && GetKeyState(0x11) < 0 { SendMessageW(hwnd, EM_SETSEL, 0, -1); return 0; } if msg == WM_CHAR && wparam == 1 { SendMessageW(hwnd, EM_SETSEL, 0, -1); return 0; } if msg == WM_CHAR && wparam == 13 { do_find(); return 0; } CallWindowProcW(OLD_SEARCH_PROC, hwnd, msg, wparam, lparam) }
-fn subclass_search() { unsafe { #[cfg(target_pointer_width = "64")] { if OLD_SEARCH_PROC == 0 { OLD_SEARCH_PROC = SetWindowLongPtrW(SEARCH_HWND, GWLP_WNDPROC, search_proc as isize); } else { SetWindowLongPtrW(SEARCH_HWND, GWLP_WNDPROC, search_proc as isize); } } #[cfg(target_pointer_width = "32")] { let pr = search_proc as usize as i32; if OLD_SEARCH_PROC == 0 { OLD_SEARCH_PROC = SetWindowLongW(SEARCH_HWND, GWLP_WNDPROC, pr) as isize; } else { SetWindowLongW(SEARCH_HWND, GWLP_WNDPROC, pr); } } } }
+fn subclass_search() { unsafe { if OLD_SEARCH_PROC == 0 { OLD_SEARCH_PROC = SetWindowLongPtrW(SEARCH_HWND, GWLP_WNDPROC, search_proc as isize); } else { SetWindowLongPtrW(SEARCH_HWND, GWLP_WNDPROC, search_proc as isize); } } }
 fn subclass_edit() { unsafe { #[cfg(target_pointer_width = "32")] { let p = edit_proc as usize as i32; if OLD_EDIT_PROC == 0 { OLD_EDIT_PROC = SetWindowLongW(EDIT_HWND, GWLP_WNDPROC, p) as isize; } else { SetWindowLongW(EDIT_HWND, GWLP_WNDPROC, p); } } #[cfg(target_pointer_width = "64")] { if OLD_EDIT_PROC == 0 { OLD_EDIT_PROC = SetWindowLongPtrW(EDIT_HWND, GWLP_WNDPROC, edit_proc as isize); } else { SetWindowLongPtrW(EDIT_HWND, GWLP_WNDPROC, edit_proc as isize); } } } }
-fn recreate_edit() { unsafe { let old = get_text(); let h_inst = GetModuleHandleW(null_mut()); DestroyWindow(EDIT_HWND); let mut style: DWORD = WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN; if !WRAP { style |= WS_HSCROLL | ES_AUTOHSCROLL; } EDIT_HWND = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("").as_ptr(), style, 50, 30, 850, 540, MAIN_HWND, null_mut(), h_inst, null_mut()); subclass_edit(); set_text(&old); SetFocus(EDIT_HWND); refresh_all(); } }
+fn recreate_edit() { unsafe { let old = get_text(); let h_inst = GetModuleHandleW(null_mut()); DestroyWindow(EDIT_HWND); let mut style: DWORD = WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN; if !WRAP { style |= WS_HSCROLL | ES_AUTOHSCROLL; } EDIT_HWND = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("").as_ptr(), style, 50, 30, 850, 540, MAIN_HWND, null_mut(), h_inst, null_mut()); subclass_edit(); SendMessageW(EDIT_HWND, EM_SETLIMITTEXT, 0x7FFFFFFE, 0); set_text(&old); SetFocus(EDIT_HWND); refresh_all(); } }
 fn layout() { unsafe { let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 }; GetClientRect(MAIN_HWND, &mut r); let w = r.right; let h = r.bottom; CLIENT_W = w; MoveWindow(SEARCH_HWND, 5, 4, 200, 22, 1); let btn = GetDlgItemRaw(MAIN_HWND, 1010); MoveWindow(btn, 210, 4, 70, 22, 1); MoveWindow(GUTTER_HWND, 0, 56, 50, h - 84, 1); MoveWindow(EDIT_HWND, 50, 56, w - 50, h - 84, 1); let tw2 = tab_width(); for (bi, bh) in TAB_BTNS.iter().enumerate() { if bi < TABS.len() * 2 { let ti = bi / 2; if bi % 2 == 0 { MoveWindow(*bh, 5 + (ti as i32) * tw2, 30, tw2 - 25, 22, 1); } else { MoveWindow(*bh, 5 + (ti as i32) * tw2 + tw2 - 22, 30, 20, 22, 1); } } else { MoveWindow(*bh, 5 + (TABS.len() as i32) * tw2, 30, 30, 22, 1); } } MoveWindow(STATUS_HWND, 0, h - 28, w, 28, 1); } }
 fn make_ofn(filter: *const u16, title: *const u16, def_ext: *const u16, file_buf: *mut u16, flags: DWORD) -> OPENFILENAMEW { unsafe { OPENFILENAMEW { l_struct_size: std::mem::size_of::<OPENFILENAMEW>() as DWORD, hwnd_owner: MAIN_HWND, h_instance: null_mut(), lpstr_filter: filter, lpstr_custom_filter: null_mut(), n_max_cust_filter: 0, n_filter_index: 3, lpstr_file: file_buf, n_max_file: 260, lpstr_file_title: null_mut(), n_max_file_title: 0, lpstr_initial_dir: null_mut(), lpstr_title: title, flags, n_file_offset: 0, n_file_extension: 0, lpstr_def_ext: def_ext, l_cust_data: 0, lpfn_hook: null_mut(), lp_template_name: null_mut(), pv_reserved: null_mut(), dw_reserved: 0, flags_ex: 0 } } }
-fn do_open() { unsafe { if !CUR_FILE.is_empty() || !get_text().trim().is_empty() { new_tab(); } let filter = to_wide("Text Files (*.txt)\0*.txt\0Rust Files (*.rs)\0*.rs\0All Files (*.*)\0*.*\0"); let title = to_wide("Open File"); let def_ext = to_wide("txt"); let mut file_buf = vec![0u16; 260]; let mut ofn = make_ofn(filter.as_ptr(), title.as_ptr(), def_ext.as_ptr(), file_buf.as_mut_ptr(), OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY); if GetOpenFileNameW(&mut ofn) != 0 { let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0); let path = String::from_utf16_lossy(&file_buf[..end]); let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0); FILE_SIZE = size; CUR_FILE = path.clone(); if size >= LARGE_LIMIT { VIRTUAL_MODE = true; CHUNK_START = 0; CHUNK_DIRTY = false; load_chunk(); MessageBoxW(MAIN_HWND, to_wide("Big file in VIRTUAL mode. Only 256KB in RAM.").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); } else if size >= SMALL_LIMIT { VIRTUAL_MODE = false; if let Ok(f) = File::open(&path) { let mut r = BufReader::with_capacity(65536, f); let mut bytes = Vec::new(); let _ = r.read_to_end(&mut bytes); set_text(&decode_bytes(&bytes)); } refresh_all(); } else { VIRTUAL_MODE = false; if let Ok(bytes) = std::fs::read(&path) { set_text(&format_code(&decode_bytes(&bytes))); refresh_all(); } } } } }
+fn do_open() { unsafe { if !CUR_FILE.is_empty() || !get_text().trim().is_empty() { new_tab(); } let filter = to_wide("Text Files (*.txt)\0*.txt\0Rust Files (*.rs)\0*.rs\0All Files (*.*)\0*.*\0"); let title = to_wide("Open File"); let def_ext = to_wide("txt"); let mut file_buf = vec![0u16; 260]; let mut ofn = make_ofn(filter.as_ptr(), title.as_ptr(), def_ext.as_ptr(), file_buf.as_mut_ptr(), OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY); if GetOpenFileNameW(&mut ofn) != 0 { let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0); let path = String::from_utf16_lossy(&file_buf[..end]); let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0); FILE_SIZE = size; CUR_FILE = path.clone(); if size >= LARGE_LIMIT { VIRTUAL_MODE = true; CHUNK_START = 0; CHUNK_DIRTY = false; load_chunk(); MessageBoxW(MAIN_HWND, to_wide("Big file in VIRTUAL mode. Only 256KB in RAM. Use Tools > Next Chunk / Prev Chunk, or Ctrl+PageDown / Ctrl+PageUp.").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); return; } let bytes = std::fs::read(&path).unwrap_or_default(); let n_lines = bytes.iter().filter(|&&b| b == b'\n').count() + 1; if size > 4 * 1024 * 1024 || n_lines > 20000 { VIRTUAL_MODE = true; CHUNK_START = 0; CHUNK_DIRTY = false; load_chunk(); MessageBoxW(MAIN_HWND, to_wide(&format!("Big file: {} lines, {:.2} MB. Opened in VIRTUAL mode (256KB at a time). Use Tools > Next Chunk / Prev Chunk, or Ctrl+PageDown / Ctrl+PageUp to move.", n_lines, size as f64 / 1048576.0)).as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); return; } VIRTUAL_MODE = false; if n_lines > 2000 { set_text(&decode_bytes(&bytes)); } else { set_text(&format_code(&decode_bytes(&bytes))); } LAST_GUTTER_LINES = usize::MAX; clear_undo(); refresh_all(); } } }
 fn do_save() -> bool { unsafe { if CUR_FILE.is_empty() { return do_save_as(); } if VIRTUAL_MODE { let ok = save_chunk_to_temp_then_replace(); if ok { save_current_tab(); rebuild_tab_bar(); } return ok; } if let Ok(f) = File::create(&CUR_FILE) { let mut w = BufWriter::with_capacity(65536, f); let txt = get_text(); let bytes = encode_text(&txt); let mut off = 0usize; while off < bytes.len() { let n = (bytes.len() - off).min(65536); if w.write_all(&bytes[off..off + n]).is_err() { return false; } off += n; } let _ = w.flush(); CHUNK_DIRTY = false; save_current_tab(); rebuild_tab_bar(); return true; } false } }
 fn do_save_as() -> bool { unsafe { let filter = to_wide("Text Files (*.txt)\0*.txt\0Rust Files (*.rs)\0*.rs\0All Files (*.*)\0*.*\0"); let title = to_wide("Save File As"); let def_ext = to_wide("txt"); let mut file_buf = vec![0u16; 260]; { let cur = CUR_FILE.clone(); let w = to_wide(&cur); let n = w.len().min(259); file_buf[..n].copy_from_slice(&w[..n]); } let mut ofn = make_ofn(filter.as_ptr(), title.as_ptr(), def_ext.as_ptr(), file_buf.as_mut_ptr(), OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY); if GetSaveFileNameW(&mut ofn) != 0 { let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0); let path = String::from_utf16_lossy(&file_buf[..end]); CUR_FILE = path; return do_save(); } false } }
-fn show_context_menu(x: i32, y: i32) { unsafe { let menu = CreatePopupMenu(); AppendMenuW(menu, MF_STRING, ID_COPY, to_wide("Copy").as_ptr()); AppendMenuW(menu, MF_STRING, ID_PASTE, to_wide("Paste").as_ptr()); AppendMenuW(menu, MF_STRING, ID_SELECTALL, to_wide("Select All").as_ptr()); let cmd = TrackPopupMenu(menu, TPM_RETURNCMD, x, y, 0, MAIN_HWND, null_mut()); DestroyMenu(menu); match cmd as usize { ID_COPY => { SendMessageW(EDIT_HWND, WM_COPY, 0, 0); } ID_PASTE => { SendMessageW(EDIT_HWND, WM_PASTE, 0, 0); } ID_SELECTALL => { SendMessageW(EDIT_HWND, EM_SETSEL, 0, -1); } _ => {} } } }
-unsafe extern "system" fn edit_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT { if msg == 0x0100 && GetKeyState(0x11) < 0 && wparam == 83 { do_save_as(); return 0; } if msg == 0x0100 && GetKeyState(0x11) < 0 && wparam == 90 { do_undo_custom(); return 0; } if msg == 0x0100 && wparam == 65 && GetKeyState(0x11) < 0 { SendMessageW(EDIT_HWND, EM_SETSEL, 0, -1); return 0; } if msg == WM_CHAR && wparam == 1 { SendMessageW(EDIT_HWND, EM_SETSEL, 0, -1); return 0; } if msg == WM_CONTEXTMENU { let x = (lparam & 0xFFFF) as i32; let y = ((lparam >> 16) & 0xFFFF) as i32; show_context_menu(x, y); return 0; } if msg == WM_PASTE { let r = CallWindowProcW(OLD_EDIT_PROC, hwnd, msg, wparam, lparam); if !VIRTUAL_MODE { do_format_all(); } else { CHUNK_DIRTY = true; } return r; } CallWindowProcW(OLD_EDIT_PROC, hwnd, msg, wparam, lparam) }
+fn show_context_menu(x: i32, y: i32) { unsafe { let menu = CreatePopupMenu(); AppendMenuW(menu, MF_STRING, ID_COPY, to_wide("Copy").as_ptr()); AppendMenuW(menu, MF_STRING, ID_PASTE, to_wide("Paste").as_ptr()); AppendMenuW(menu, MF_STRING, ID_SELECTALL, to_wide("Select All").as_ptr()); AppendMenuW(menu, MF_SEPARATOR, 0, null_mut()); AppendMenuW(menu, MF_STRING, ID_FORMAT, to_wide("Format Code").as_ptr()); let cmd = TrackPopupMenu(menu, TPM_RETURNCMD, x, y, 0, MAIN_HWND, null_mut()); DestroyMenu(menu); match cmd as usize { ID_COPY => { SendMessageW(EDIT_HWND, WM_COPY, 0, 0); } ID_PASTE => { SendMessageW(EDIT_HWND, WM_PASTE, 0, 0); } ID_SELECTALL => { SendMessageW(EDIT_HWND, EM_SETSEL, 0, -1); } ID_FORMAT => { do_format_all(); } _ => {} } } }
+unsafe extern "system" fn edit_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT { if msg == 0x0100 && GetKeyState(0x11) < 0 && wparam == 83 { do_save_as(); return 0; } if msg == 0x0100 && GetKeyState(0x11) < 0 && wparam == 90 { do_undo_custom(); return 0; } if msg == 0x0100 && GetKeyState(0x11) < 0 && wparam == 0x22 { next_chunk(); return 0; } if msg == 0x0100 && GetKeyState(0x11) < 0 && wparam == 0x21 { prev_chunk(); return 0; } if msg == 0x0100 && wparam == 65 && GetKeyState(0x11) < 0 { SendMessageW(EDIT_HWND, EM_SETSEL, 0, -1); return 0; } if msg == WM_CHAR && wparam == 1 { SendMessageW(EDIT_HWND, EM_SETSEL, 0, -1); return 0; } if msg == WM_CONTEXTMENU { let x = (lparam & 0xFFFF) as i32; let y = ((lparam >> 16) & 0xFFFF) as i32; show_context_menu(x, y); return 0; } if msg == WM_PASTE { let r = CallWindowProcW(OLD_EDIT_PROC, hwnd, msg, wparam, lparam); if !VIRTUAL_MODE { do_format_all(); } else { CHUNK_DIRTY = true; } return r; } CallWindowProcW(OLD_EDIT_PROC, hwnd, msg, wparam, lparam) }
 fn tab_width() -> i32 { unsafe { let n = TABS.len().max(1) as i32; if n <= 6 { 140 } else { ((CLIENT_W - 40) / n).max(70) } } }
 fn tab_name(tab: &Tab) -> String { let base = if tab.file.is_empty() { "Untitled".to_string() } else { tab.file.rsplit(|c| c == '\\' || c == '/').next().unwrap_or("Untitled").to_string() }; if tab.chunk_dirty { format!("{} *", base) } else { base } }
 fn save_current_tab() { unsafe { if TABS.is_empty() { return; } if let Some(tab) = TABS.get_mut(CUR_TAB) { tab.file = CUR_FILE.clone(); tab.text = get_text(); tab.enc_hex = ENC_HEX; tab.virtual_mode = VIRTUAL_MODE; tab.file_size = FILE_SIZE; tab.chunk_start = CHUNK_START; tab.chunk_len = CHUNK_LEN; tab.chunk_dirty = CHUNK_DIRTY; } } }
@@ -301,10 +328,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
             AppendMenuW(file_menu, MF_STRING, ID_SAVE, to_wide("Save").as_ptr());
             AppendMenuW(file_menu, MF_STRING, ID_SAVEAS, to_wide("Save As...").as_ptr());
             AppendMenuW(file_menu, MF_SEPARATOR, 0, null_mut());
+            AppendMenuW(file_menu, MF_SEPARATOR, 0, null_mut());
             AppendMenuW(file_menu, MF_STRING, ID_NEW_TAB, to_wide("New Tab").as_ptr());
             AppendMenuW(file_menu, MF_STRING, ID_CLOSE_TAB, to_wide("Close Tab").as_ptr());
-            AppendMenuW(file_menu, MF_SEPARATOR, 0, null_mut());
-            AppendMenuW(file_menu, MF_STRING, ID_EXIT, to_wide("Exit").as_ptr());
             AppendMenuW(menu, MF_POPUP, file_menu as usize, to_wide("File").as_ptr());
             let view_menu = CreatePopupMenu();
             AppendMenuW(view_menu, MF_STRING, ID_DARK, to_wide("Dark Mode").as_ptr());
@@ -317,7 +343,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
             AppendMenuW(tools_menu, MF_STRING, ID_TO_TEXT, to_wide("Convert to Text (UTF-8)").as_ptr());
             AppendMenuW(tools_menu, MF_SEPARATOR, 0, null_mut());
             AppendMenuW(tools_menu, MF_STRING, ID_SHOW_STATS, to_wide("File Info - Size / Usage").as_ptr());
-            // Next/Prev Chunk removed.
+            AppendMenuW(tools_menu, MF_SEPARATOR, 0, null_mut());
+            AppendMenuW(tools_menu, MF_STRING, ID_NEXT_CHUNK, to_wide("Next Chunk (big files)").as_ptr());
+            AppendMenuW(tools_menu, MF_STRING, ID_PREV_CHUNK, to_wide("Prev Chunk (big files)").as_ptr());
+            // Next / Prev Chunk added with Tools menu above.
+            // Next / Prev Chunk added with Tools menu above.
             AppendMenuW(menu, MF_POPUP, tools_menu as usize, to_wide("Tools").as_ptr());
             let help_menu = CreatePopupMenu();
             AppendMenuW(help_menu, MF_STRING, ID_HELP, to_wide("How to use...").as_ptr());
@@ -328,7 +358,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
             subclass_search();
             CreateWindowExW(0, to_wide("BUTTON").as_ptr(), to_wide("Find").as_ptr(), WS_CHILD | WS_VISIBLE, 210, 4, 70, 22, hwnd, 1010 as HMENU, h_inst, null_mut());
             GUTTER_HWND = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("1").as_ptr(), WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY, 0, 30, 50, 540, hwnd, null_mut(), h_inst, null_mut());
+            SendMessageW(GUTTER_HWND, EM_SETLIMITTEXT, 0x7FFFFFFE, 0);
             EDIT_HWND = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("MiniEdit - Type here...").as_ptr(), WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, 50, 30, 850, 540, hwnd, null_mut(), h_inst, null_mut());
+            SendMessageW(EDIT_HWND, EM_SETLIMITTEXT, 0x7FFFFFFE, 0);
             subclass_edit();
             STATUS_HWND = CreateWindowExW(0, to_wide("STATIC").as_ptr(), to_wide("  Line 1").as_ptr(), WS_CHILD | WS_VISIBLE, 0, 572, 900, 28, hwnd, null_mut(), h_inst, null_mut());
             if TABS.is_empty() { TABS.push(Tab { file: String::new(), text: String::new(), enc_hex: false, virtual_mode: false, file_size: 0, chunk_start: 0, chunk_len: 0, chunk_dirty: false }); CUR_TAB = 0; }
@@ -363,28 +395,21 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
                 ID_TO_HEX => { do_convert_to_hex(); }
                 ID_TO_TEXT => { do_convert_to_utf8(); }
                 ID_SHOW_STATS => { show_stats(); }
+                ID_NEXT_CHUNK => { next_chunk(); }
+                ID_PREV_CHUNK => { prev_chunk(); }
                 ID_FORMAT => { do_format_all(); }
-                // Next Chunk removed.
-                // Prev Chunk removed.
+                // Next / Prev Chunk handled above.
+                // Next / Prev Chunk handled above.
                 ID_DARK => { DARK = !DARK; CheckMenuItem(GetMenu(hwnd), ID_DARK as UINT, if DARK { MF_CHECKED } else { MF_UNCHECKED }); InvalidateRect(hwnd, null_mut(), 1); InvalidateRect(EDIT_HWND, null_mut(), 1); InvalidateRect(GUTTER_HWND, null_mut(), 1); update_status(); }
                 ID_WRAP => { WRAP = !WRAP; CheckMenuItem(GetMenu(hwnd), ID_WRAP as UINT, if WRAP { MF_CHECKED } else { MF_UNCHECKED }); recreate_edit(); layout(); }
-                ID_FIND_BTN => { do_find(); }
-                ID_HELP => { MessageBoxW(hwnd, to_wide("Q1 - MiniEdit - How to use\n\nFile: New, Open (All Files), Save, Save As. Ctrl+S = Save As (rename + choose format).\nEdit: Ctrl+A = Select All, Ctrl+C / Ctrl+V = Copy / Paste.\nUndo: Ctrl+Z = back to your last edit.\nEnter = new line only, like Shift+Enter on Facebook. It never asks to save, never blocks. Save with File > Save or Ctrl+S.\nFind: type any text in the search box, press Enter or Find. It finds any language: Arabic, Chinese, English, symbols and code.\nTools: Format Code, Convert to HEX, Convert to Text (UTF-8), File Info - Size / Usage.\nTabs: ANY number, not only 3. Click a tab to switch, x on a tab to close it, + for a new tab, File > Close Tab. Closing a tab with unsaved changes asks: Save / Don't Save / Cancel. Each tab keeps its own file. Big files stay VIRTUAL (256KB each). Tabs shrink automatically when there are many.\nRight-click: Copy, Paste, Select All.").as_ptr(), to_wide("How to use Q1").as_ptr(), MB_OK); }
-                ID_EXIT => { DestroyWindow(hwnd); }
+                ID_FIND_BTN => { SEARCH_FROM = 0; do_find(); }
+                ID_HELP => { MessageBoxW(hwnd, to_wide("Q1 - MiniEdit - How to use\n\nFile: New, Open (All Files), Save, Save As. Ctrl+S = Save As (rename + choose format).\nEdit: Ctrl+A = Select All, Ctrl+C / Ctrl+V = Copy / Paste.\nUndo: Ctrl+Z = back to your last edit.\nEnter = new line only. It never asks to save, never blocks. Save with File > Save or Ctrl+S.\nFind: type any text in the search box, press Enter or Find. It finds any language: Arabic, Chinese, English, symbols and code.\nTools: Format Code, Convert to HEX, Convert to Text (UTF-8), File Info - Size / Usage.\nBig files (2000+ lines, 50000+ lines, txt or code): files over 20000 lines or over 4 MB open in VIRTUAL mode - only 256KB in RAM. Use Tools > Next Chunk / Prev Chunk, or Ctrl+PageDown / Ctrl+PageUp to move. Your edits are saved before moving. Files up to 20000 lines open fully, and Format is skipped over 2000 lines so opening stays fast.\nTabs: ANY number, not only 3. Click a tab to switch, x on a tab to close it, + for a new tab, File > Close Tab. Closing a tab with unsaved changes asks: Save / Don't Save / Cancel. Each tab keeps its own file. Tabs shrink automatically when there are many.\nExit: close the window (X) - closes directly, no question. Save first with File > Save or Ctrl+S if you want to keep changes.\nRight-click: Copy, Paste, Select All.").as_ptr(), to_wide("How to use Q1").as_ptr(), MB_OK); }
+                // Exit removed: close with X, no question.
                 _ => {}
             }
             0
         }
-        WM_CLOSE => {
-            let text = get_text();
-            if !text.trim().is_empty() {
-                let res = MessageBoxW(hwnd, to_wide("Do you want to save before closing?").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_YESNOCANCEL);
-                if res == IDYES { do_save(); }
-                if res == IDCANCEL { return 0; }
-            }
-            DestroyWindow(hwnd);
-            0
-        }
+        WM_CLOSE => { DestroyWindow(hwnd); 0 }
         WM_DESTROY => { PostQuitMessage(0); 0 }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
