@@ -1,514 +1,75 @@
-// MiniEdit v1 - Synced Line Numbers + Wrap Repeat Same Number
-// If a line wraps to 2 visual lines, its number repeats: 1, 1, 2, 3...
-// No external crates - only Rust std + raw Win32 API
-// Build: cargo run --release
-
 use std::ffi::OsStr;
 use std::iter::once;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::null_mut;
-use std::sync::{Mutex, OnceLock};
-
-type HWND = *mut std::ffi::c_void;
-type HINSTANCE = *mut std::ffi::c_void;
-type HICON = *mut std::ffi::c_void;
-type HCURSOR = *mut std::ffi::c_void;
-type HBRUSH = *mut std::ffi::c_void;
-type HMENU = *mut std::ffi::c_void;
-type LPVOID = *mut std::ffi::c_void;
-type HDC = *mut std::ffi::c_void;
-type HFONT = *mut std::ffi::c_void;
-type WPARAM = usize;
-type LPARAM = isize;
-type LRESULT = isize;
-type UINT = u32;
-type DWORD = u32;
-
-const WS_OVERLAPPEDWINDOW: DWORD = 0x00CF0000;
-const WS_VISIBLE: DWORD = 0x10000000;
-const WS_CHILD: DWORD = 0x40000000;
-const WS_VSCROLL: DWORD = 0x00200000;
-const WS_HSCROLL: DWORD = 0x00100000;
-const ES_MULTILINE: DWORD = 0x0004;
-const ES_AUTOVSCROLL: DWORD = 0x0040;
-const ES_AUTOHSCROLL: DWORD = 0x0080;
-const ES_WANTRETURN: DWORD = 0x1000;
-const ES_READONLY: DWORD = 0x0800;
-const ES_CENTER: DWORD = 0x0001;
-const SS_CENTER: DWORD = 0x00000001;
-const MF_STRING: UINT = 0x00000000;
-const MF_SEPARATOR: UINT = 0x00000800;
-const MF_POPUP: UINT = 0x00000010;
-const MF_CHECKED: UINT = 0x00000008;
-const MF_UNCHECKED: UINT = 0x00000000;
-const WM_CREATE: UINT = 0x0001;
-const WM_DESTROY: UINT = 0x0002;
-const WM_SIZE: UINT = 0x0005;
-const WM_SETFONT: UINT = 0x0030;
-const WM_SETTEXT: UINT = 0x000C;
-const WM_COMMAND: UINT = 0x0111;
-const WM_KEYDOWN: UINT = 0x0100;
-const WM_SETFOCUS: UINT = 0x0007;
-const WM_CLOSE: UINT = 0x0010;
-const WM_CTLCOLOREDIT: UINT = 0x0133;
-const WM_CTLCOLORSTATIC: UINT = 0x0138;
-const WM_VSCROLL: UINT = 0x0115;
-const EN_CHANGE: usize = 0x0300;
-const EN_VSCROLL: usize = 0x0602;
-const EN_HSCROLL: usize = 0x0601;
-const EM_GETSEL: UINT = 0x00B0;
-const EM_SETSEL: UINT = 0x00B1;
-const EM_FINDTEXTW: UINT = 0x0450;
-const EM_GETFIRSTVISIBLELINE: UINT = 0x00CE;
-const EM_LINESCROLL: UINT = 0x00B6;
-const EM_GETLINECOUNT: UINT = 0x00BA;
-const VK_F1: WPARAM = 0x70;
-const VK_CONTROL: i32 = 0x11;
-const MB_OK: UINT = 0x00000000;
-const MB_ICONINFORMATION: UINT = 0x00000040;
-const MB_YESNOCANCEL: UINT = 0x00000003;
-const IDYES: i32 = 6;
-const IDCANCEL: i32 = 2;
-const SW_SHOW: i32 = 5;
-const SWP_FRAMECHANGED: UINT = 0x0020;
-const SWP_NOMOVE: UINT = 0x0002;
-const SWP_NOSIZE: UINT = 0x0001;
-const SWP_NOZORDER: UINT = 0x0004;
-const GWL_STYLE: i32 = -16;
-const IDC_ARROW: *const u16 = 32512 as *const u16;
-const IDI_APPLICATION: *const u16 = 32512 as *const u16;
-const COLOR_BTNFACE: DWORD = 15;
-const DEFAULT_GUI_FONT: i32 = 17;
-const OFN_PATHMUSTEXIST: DWORD = 0x00000800;
-const OFN_FILEMUSTEXIST: DWORD = 0x00001000;
-const OFN_OVERWRITEPROMPT: DWORD = 0x00000002;
-const OFN_HIDEREADONLY: DWORD = 0x00000004;
-
-const ID_NEW: usize = 1001;
-const ID_OPEN: usize = 1002;
-const ID_SAVE: usize = 1003;
-const ID_SAVEAS: usize = 1004;
-const ID_EXIT: usize = 1005;
-const ID_HELP: usize = 1006;
-const ID_FIND: usize = 1007;
-const ID_DARK: usize = 1008;
-const ID_WRAP: usize = 1009;
-const ID_FIND_NEXT: usize = 2001;
-const EDIT_ID: usize = 3001;
-const NUM_ID: usize = 3002;
-const FIND_EDIT_ID: usize = 3003;
-
-#[repr(C)]
-struct RECT { left: i32, top: i32, right: i32, bottom: i32 }
-#[repr(C)]
-struct POINT { x: i32, y: i32 }
-#[repr(C)]
-struct MSG { hwnd: HWND, message: UINT, wparam: WPARAM, lparam: LPARAM, time: DWORD, pt: POINT }
-#[repr(C)]
-struct SIZE { cx: i32, cy: i32 }
-#[repr(C)]
-struct WNDCLASSEXW {
-    cb_size: UINT, style: UINT,
-    lpfn_wnd_proc: Option<unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT>,
-    cb_cls_extra: i32, cb_wnd_extra: i32, h_instance: HINSTANCE, h_icon: HICON,
-    h_cursor: HCURSOR, hbr_background: HBRUSH, lpsz_menu_name: *const u16,
-    lpsz_class_name: *const u16, h_icon_sm: HICON,
-}
-#[repr(C)]
-struct OPENFILENAMEW {
-    l_struct_size: DWORD, hwnd_owner: HWND, h_instance: HINSTANCE,
-    lpstr_filter: *const u16, lpstr_custom_filter: *mut u16, n_max_cust_filter: DWORD,
-    n_filter_index: DWORD, lpstr_file: *mut u16, n_max_file: DWORD,
-    lpstr_file_title: *mut u16, n_max_file_title: DWORD,
-    lpstr_initial_dir: *const u16, lpstr_title: *const u16, flags: DWORD,
-    n_file_offset: u16, n_file_extension: u16, lpstr_def_ext: *const u16,
-    l_cust_data: LPARAM, lpfn_hook: LPVOID, lp_template_name: *const u16,
-    pv_reserved: LPVOID, dw_reserved: DWORD, flags_ex: DWORD,
-}
-#[repr(C)]
-struct CHARRANGE { cp_min: i32, cp_max: i32 }
-#[repr(C)]
-struct FINDTEXTW { chrg: CHARRANGE, lpstr_text: *const u16 }
-
-#[link(name = "user32")]
-extern "system" {
+type HWND = *mut std::ffi::c_void; type HINSTANCE = *mut std::ffi::c_void; type HMENU = *mut std::ffi::c_void; type HBRUSH = *mut std::ffi::c_void; type HDC = *mut std::ffi::c_void;
+type WPARAM = usize; type LPARAM = isize; type LRESULT = isize; type UINT = u32; type DWORD = u32; type BOOL = i32;
+const WS_OVERLAPPEDWINDOW: DWORD = 0x00CF0000; const WS_VISIBLE: DWORD = 0x10000000; const WS_CHILD: DWORD = 0x40000000; const WS_VSCROLL: DWORD = 0x00200000; const WS_HSCROLL: DWORD = 0x00100000;
+const ES_MULTILINE: DWORD = 0x0004; const ES_AUTOVSCROLL: DWORD = 0x0040; const ES_AUTOHSCROLL: DWORD = 0x0080; const ES_WANTRETURN: DWORD = 0x1000; const ES_READONLY: DWORD = 0x0800;
+const WM_CREATE: UINT = 0x0001; const WM_DESTROY: UINT = 0x0002; const WM_SIZE: UINT = 0x0005; const WM_COMMAND: UINT = 0x0111; const WM_CLOSE: UINT = 0x0010; const WM_CTLCOLOREDIT: UINT = 0x0133; const WM_CONTEXTMENU: UINT = 0x007B;
+const WM_GETTEXT: UINT = 0x000D; const WM_SETTEXT: UINT = 0x000C; const WM_GETTEXTLENGTH: UINT = 0x000E; const WM_COPY: UINT = 0x0301; const WM_PASTE: UINT = 0x0302;
+const EM_GETSEL: UINT = 0x00B0; const EM_SETSEL: UINT = 0x00B1; const EM_LINEFROMCHAR: UINT = 0x00C9; const EM_LINEINDEX: UINT = 0x00BB; const EM_SCROLLCARET: UINT = 0x00B7; const EM_GETFIRSTVISIBLELINE: UINT = 0x00CE; const EM_LINESCROLL: UINT = 0x00B6;
+const MF_STRING: UINT = 0; const MF_SEPARATOR: UINT = 0x800; const MF_POPUP: UINT = 0x10; const MF_CHECKED: UINT = 0x8; const MF_UNCHECKED: UINT = 0;
+const MB_OK: UINT = 0; const MB_YESNOCANCEL: UINT = 3; const IDYES: i32 = 6; const IDCANCEL: i32 = 2; const SW_SHOW: i32 = 5;
+const OFN_PATHMUSTEXIST: DWORD = 0x800; const OFN_FILEMUSTEXIST: DWORD = 0x1000; const OFN_OVERWRITEPROMPT: DWORD = 0x2; const OFN_HIDEREADONLY: DWORD = 0x4;
+const ID_NEW: usize = 1001; const ID_OPEN: usize = 1002; const ID_SAVE: usize = 1003; const ID_SAVEAS: usize = 1004; const ID_EXIT: usize = 1005; const ID_HELP: usize = 1006; const ID_DARK: usize = 1008; const ID_WRAP: usize = 1009; const ID_FIND_BTN: usize = 1010;
+const ID_COPY: usize = 2001; const ID_PASTE: usize = 2002; const ID_SELECTALL: usize = 2003; const ID_ENC_UTF8: usize = 2004; const ID_ENC_ASCII: usize = 2005;
+const EN_CHANGE: usize = 0x300; const EN_VSCROLL: usize = 0x402; const TPM_RETURNCMD: UINT = 0x0100; const GWLP_WNDPROC: i32 = -4;
+#[repr(C)] struct RECT { left: i32, top: i32, right: i32, bottom: i32 }
+#[repr(C)] struct POINT { x: i32, y: i32 }
+#[repr(C)] struct MSG { hwnd: HWND, message: UINT, wparam: WPARAM, lparam: LPARAM, time: DWORD, pt: POINT }
+#[repr(C)] struct WNDCLASSEXW { cb_size: UINT, style: UINT, lpfn_wnd_proc: Option<unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT>, cb_cls_extra: i32, cb_wnd_extra: i32, h_instance: HINSTANCE, h_icon: HWND, h_cursor: HWND, hbr_background: HWND, lpsz_menu_name: *const u16, lpsz_class_name: *const u16, h_icon_sm: HWND }
+#[repr(C)] struct OPENFILENAMEW { l_struct_size: DWORD, hwnd_owner: HWND, h_instance: HINSTANCE, lpstr_filter: *const u16, lpstr_custom_filter: *mut u16, n_max_cust_filter: DWORD, n_filter_index: DWORD, lpstr_file: *mut u16, n_max_file: DWORD, lpstr_file_title: *mut u16, n_max_file_title: DWORD, lpstr_initial_dir: *const u16, lpstr_title: *const u16, flags: DWORD, n_file_offset: u16, n_file_extension: u16, lpstr_def_ext: *const u16, l_cust_data: LPARAM, lpfn_hook: *mut std::ffi::c_void, lp_template_name: *const u16, pv_reserved: *mut std::ffi::c_void, dw_reserved: DWORD, flags_ex: DWORD }
+#[link(name = "user32")] extern "system" {
     fn RegisterClassExW(cls: *const WNDCLASSEXW) -> u16;
-    fn CreateWindowExW(ex_style: DWORD, class_name: *const u16, window_name: *const u16, style: DWORD, x: i32, y: i32, w: i32, h: i32, parent: HWND, menu: HMENU, instance: HINSTANCE, param: LPVOID) -> HWND;
+    fn CreateWindowExW(ex_style: DWORD, class_name: *const u16, window_name: *const u16, style: DWORD, x: i32, y: i32, w: i32, h: i32, parent: HWND, menu: HMENU, instance: HINSTANCE, param: *mut std::ffi::c_void) -> HWND;
     fn DefWindowProcW(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
-    fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
-    fn UpdateWindow(hwnd: HWND) -> i32;
+    fn ShowWindow(hwnd: HWND, cmd: i32) -> i32; fn UpdateWindow(hwnd: HWND) -> i32;
     fn GetMessageW(msg: *mut MSG, hwnd: HWND, min: UINT, max: UINT) -> i32;
-    fn TranslateMessage(msg: *const MSG) -> i32;
-    fn DispatchMessageW(msg: *const MSG) -> LRESULT;
-    fn PostQuitMessage(code: i32);
-    fn DestroyWindow(hwnd: HWND) -> i32;
-    fn GetClientRect(hwnd: HWND, rect: *mut RECT) -> i32;
-    fn MoveWindow(hwnd: HWND, x: i32, y: i32, w: i32, h: i32, repaint: i32) -> i32;
-    fn SendMessageW(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
-    fn LoadCursorW(instance: HINSTANCE, name: *const u16) -> HCURSOR;
-    fn LoadIconW(instance: HINSTANCE, name: *const u16) -> HICON;
-    fn SetFocus(hwnd: HWND) -> HWND;
+    fn TranslateMessage(msg: *const MSG) -> i32; fn DispatchMessageW(msg: *const MSG) -> LRESULT;
+    fn PostQuitMessage(code: i32); fn DestroyWindow(hwnd: HWND) -> i32;
+    fn GetClientRect(hwnd: HWND, rect: *mut RECT) -> i32; fn MoveWindow(hwnd: HWND, x: i32, y: i32, w: i32, h: i32, repaint: i32) -> i32;
+    fn LoadCursorW(instance: HINSTANCE, name: *const u16) -> HWND; fn LoadIconW(instance: HINSTANCE, name: *const u16) -> HWND;
     fn MessageBoxW(hwnd: HWND, text: *const u16, caption: *const u16, typ: UINT) -> i32;
-    fn CreateMenu() -> HMENU;
-    fn CreatePopupMenu() -> HMENU;
-    fn AppendMenuW(menu: HMENU, flags: UINT, id: usize, text: *const u16) -> i32;
-    fn SetMenu(hwnd: HWND, menu: HMENU) -> i32;
-    fn CheckMenuItem(menu: HMENU, id: UINT, flags: UINT) -> DWORD;
-    fn GetMenu(hwnd: HWND) -> HMENU;
-    fn GetKeyState(key: i32) -> i16;
-    fn GetWindowTextLengthW(hwnd: HWND) -> i32;
-    fn GetWindowTextW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
-    fn SetWindowTextW(hwnd: HWND, text: *const u16) -> i32;
-    fn InvalidateRect(hwnd: HWND, rect: *const RECT, erase: i32) -> i32;
-    fn GetWindowLongW(hwnd: HWND, index: i32) -> i32;
-    fn SetWindowLongW(hwnd: HWND, index: i32, style: i32) -> i32;
-    fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, w: i32, h: i32, flags: UINT) -> i32;
-    fn GetDC(hwnd: HWND) -> HDC;
-    fn ReleaseDC(hwnd: HWND, hdc: HDC) -> i32;
+    fn CreateMenu() -> HMENU; fn CreatePopupMenu() -> HMENU; fn AppendMenuW(menu: HMENU, flags: UINT, id: usize, text: *const u16) -> i32; fn SetMenu(hwnd: HWND, menu: HMENU) -> i32; fn GetMenu(hwnd: HWND) -> HMENU; fn CheckMenuItem(menu: HMENU, id: UINT, flags: UINT) -> DWORD; fn DestroyMenu(menu: HMENU) -> i32; fn TrackPopupMenu(menu: HMENU, flags: UINT, x: i32, y: i32, reserved: i32, hwnd: HWND, rect: *const RECT) -> i32;
+    fn SetWindowTextW(hwnd: HWND, text: *const u16) -> i32; fn SendMessageW(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
+    fn GetKeyState(key: i32) -> i16; fn SetFocus(hwnd: HWND) -> HWND; fn InvalidateRect(hwnd: HWND, rect: *const RECT, erase: i32) -> i32;
+    fn SetWindowLongPtrW(hwnd: HWND, index: i32, new_proc: isize) -> isize;
+    fn CallWindowProcW(old_proc: isize, hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
 }
-#[link(name = "kernel32")]
-extern "system" { fn GetModuleHandleW(name: *const u16) -> HINSTANCE; }
-#[link(name = "gdi32")]
-extern "system" {
-    fn GetStockObject(index: i32) -> *mut std::ffi::c_void;
-    fn CreateSolidBrush(color: DWORD) -> HBRUSH;
-    fn SetTextColor(hdc: HDC, color: DWORD) -> DWORD;
-    fn SetBkColor(hdc: HDC, color: DWORD) -> DWORD;
-    fn SelectObject(hdc: HDC, obj: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-    fn GetTextExtentPoint32W(hdc: HDC, text: *const u16, len: i32, size: *mut SIZE) -> i32;
-}
-#[link(name = "comdlg32")]
-extern "system" {
-    fn GetOpenFileNameW(ofn: *mut OPENFILENAMEW) -> i32;
-    fn GetSaveFileNameW(ofn: *mut OPENFILENAMEW) -> i32;
-}
-
-static mut EDIT_HWND: HWND = null_mut();
-static mut NUM_HWND: HWND = null_mut();
-static mut STATUS_HWND: HWND = null_mut();
-static mut MAIN_HWND: HWND = null_mut();
-static mut FIND_HWND: HWND = null_mut();
-static mut FIND_EDIT_HWND: HWND = null_mut();
-static mut DARK_BRUSH: HBRUSH = null_mut();
-static mut LIGHT_BRUSH: HBRUSH = null_mut();
-static mut NUM_BRUSH: HBRUSH = null_mut();
-static mut MAIN_FONT: HFONT = null_mut();
-
-fn current_file() -> &'static Mutex<String> { static C: OnceLock<Mutex<String>> = OnceLock::new(); C.get_or_init(|| Mutex::new(String::new())) }
-fn dark_mode() -> &'static Mutex<bool> { static D: OnceLock<Mutex<bool>> = OnceLock::new(); D.get_or_init(|| Mutex::new(false)) }
-fn wrap_mode() -> &'static Mutex<bool> { static W: OnceLock<Mutex<bool>> = OnceLock::new(); W.get_or_init(|| Mutex::new(true)) }
+#[link(name = "kernel32")] extern "system" { fn GetModuleHandleW(name: *const u16) -> HINSTANCE; }
+#[link(name = "gdi32")] extern "system" { fn CreateSolidBrush(color: DWORD) -> HBRUSH; fn SetTextColor(hdc: HDC, color: DWORD) -> DWORD; fn SetBkColor(hdc: HDC, color: DWORD) -> DWORD; fn DeleteObject(obj: *mut std::ffi::c_void) -> i32; }
+#[link(name = "comdlg32")] extern "system" { fn GetOpenFileNameW(ofn: *mut OPENFILENAMEW) -> i32; fn GetSaveFileNameW(ofn: *mut OPENFILENAMEW) -> i32; }
+static mut MAIN_HWND: HWND = null_mut(); static mut EDIT_HWND: HWND = null_mut(); static mut GUTTER_HWND: HWND = null_mut(); static mut STATUS_HWND: HWND = null_mut(); static mut SEARCH_HWND: HWND = null_mut(); static mut CUR_FILE: String = String::new(); static mut DARK: bool = false; static mut WRAP: bool = true; static mut ENC_ASCII: bool = false; static mut BRUSH_DARK: HBRUSH = null_mut(); static mut BRUSH_LIGHT: HBRUSH = null_mut(); static mut BRUSH_GUTTER: HBRUSH = null_mut(); static mut SEARCH_FROM: usize = 0; static mut CLIENT_W: i32 = 900; static mut OLD_EDIT_PROC: isize = 0;
 fn to_wide(s: &str) -> Vec<u16> { OsStr::new(s).encode_wide().chain(once(0)).collect() }
-fn get_edit_text() -> String {
-    unsafe {
-        let len = GetWindowTextLengthW(EDIT_HWND);
-        let mut buf = vec![0u16; (len + 1) as usize];
-        GetWindowTextW(EDIT_HWND, buf.as_mut_ptr(), len + 1);
-        String::from_utf16_lossy(&buf[..len.max(0) as usize])
-    }
-}
-fn set_edit_text(s: &str) { unsafe { SendMessageW(EDIT_HWND, WM_SETTEXT, 0, to_wide(s).as_ptr() as LPARAM); } }
-fn update_title() {
-    unsafe {
-        let name = current_file().lock().unwrap().clone();
-        let title = if name.is_empty() { "MiniEdit - Untitled".to_string() } else { format!("MiniEdit - {}", name) };
-        SetWindowTextW(MAIN_HWND, to_wide(&title).as_ptr());
-    }
-}
-
-// --- THE FIX: count how many visual lines one logical line takes ---
-fn wrapped_count_for_line(line: &str) -> usize {
-    unsafe {
-        if !*wrap_mode().lock().unwrap() { return 1; }
-        if line.is_empty() { return 1; }
-        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        GetClientRect(EDIT_HWND, &mut r);
-        let edit_w = (r.right - r.left).max(50) - 10; // small margin
-        let hdc = GetDC(EDIT_HWND);
-        if hdc.is_null() { return 1; }
-        let old = SelectObject(hdc, MAIN_FONT);
-        let w: Vec<u16> = OsStr::new(line).encode_wide().collect();
-        let mut sz = SIZE { cx: 0, cy: 0 };
-        GetTextExtentPoint32W(hdc, w.as_ptr(), w.len() as i32, &mut sz);
-        SelectObject(hdc, old);
-        ReleaseDC(EDIT_HWND, hdc);
-        let lines = (sz.cx / edit_w) + 1;
-        lines.max(1) as usize
-    }
-}
-
-fn update_line_numbers() {
-    unsafe {
-        if NUM_HWND.is_null() { return; }
-        let text = get_edit_text();
-        let mut out = String::new();
-        // split by \n, keep empty last line
-        let logical: Vec<&str> = text.split('\n').collect();
-        for (idx, line) in logical.iter().enumerate() {
-            let clean = line.trim_end_matches('\r');
-            let wraps = wrapped_count_for_line(clean);
-            // REPEAT same number for each wrapped visual line
-            // Example: line 1 wraps to 2 lines -> "1\r\n1\r\n"
-            for _ in 0..wraps {
-                out.push_str(&format!("{}\r\n", idx + 1));
-            }
-        }
-        SendMessageW(NUM_HWND, WM_SETTEXT, 0, to_wide(&out).as_ptr() as LPARAM);
-        sync_numbers_scroll();
-    }
-}
-
-// --- Sync scroll: numbers follow editor scroll ---
-fn sync_numbers_scroll() {
-    unsafe {
-        if EDIT_HWND.is_null() || NUM_HWND.is_null() { return; }
-        let first_visible = SendMessageW(EDIT_HWND, EM_GETFIRSTVISIBLELINE, 0, 0) as i32;
-        // Get current first visible in numbers
-        let num_first = SendMessageW(NUM_HWND, EM_GETFIRSTVISIBLELINE, 0, 0) as i32;
-        let diff = first_visible - num_first;
-        if diff != 0 {
-            SendMessageW(NUM_HWND, EM_LINESCROLL, 0, diff as LPARAM);
-        }
-    }
-}
-
-fn do_new() { *current_file().lock().unwrap() = String::new(); set_edit_text(""); update_title(); update_line_numbers(); }
-fn do_open() {
-    unsafe {
-        let filter = to_wide("Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0");
-        let mut file_buf = vec![0u16; 260];
-        let mut ofn = OPENFILENAMEW { l_struct_size: std::mem::size_of::<OPENFILENAMEW>() as DWORD, hwnd_owner: MAIN_HWND, h_instance: null_mut(), lpstr_filter: filter.as_ptr(), lpstr_custom_filter: null_mut(), n_max_cust_filter: 0, n_filter_index: 1, lpstr_file: file_buf.as_mut_ptr(), n_max_file: 260, lpstr_file_title: null_mut(), n_max_file_title: 0, lpstr_initial_dir: null_mut(), lpstr_title: to_wide("Open File").as_ptr(), flags: OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY, n_file_offset: 0, n_file_extension: 0, lpstr_def_ext: to_wide("txt").as_ptr(), l_cust_data: 0, lpfn_hook: null_mut(), lp_template_name: null_mut(), pv_reserved: null_mut(), dw_reserved: 0, flags_ex: 0 };
-        if GetOpenFileNameW(&mut ofn) != 0 {
-            let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0);
-            let path = String::from_utf16_lossy(&file_buf[..end]);
-            if let Ok(content) = std::fs::read_to_string(&path) { *current_file().lock().unwrap() = path; set_edit_text(&content); update_title(); update_line_numbers(); }
-        }
-    }
-}
-fn do_save() -> bool {
-    let path = current_file().lock().unwrap().clone();
-    if path.is_empty() { return do_save_as(); }
-    if std::fs::write(&path, get_edit_text()).is_ok() { update_title(); return true; }
-    false
-}
-fn do_save_as() -> bool {
-    unsafe {
-        let filter = to_wide("Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0");
-        let mut file_buf = vec![0u16; 260];
-        let mut ofn = OPENFILENAMEW { l_struct_size: std::mem::size_of::<OPENFILENAMEW>() as DWORD, hwnd_owner: MAIN_HWND, h_instance: null_mut(), lpstr_filter: filter.as_ptr(), lpstr_custom_filter: null_mut(), n_max_cust_filter: 0, n_filter_index: 1, lpstr_file: file_buf.as_mut_ptr(), n_max_file: 260, lpstr_file_title: null_mut(), n_max_file_title: 0, lpstr_initial_dir: null_mut(), lpstr_title: to_wide("Save File As").as_ptr(), flags: OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY, n_file_offset: 0, n_file_extension: 0, lpstr_def_ext: to_wide("txt").as_ptr(), l_cust_data: 0, lpfn_hook: null_mut(), lp_template_name: null_mut(), pv_reserved: null_mut(), dw_reserved: 0, flags_ex: 0 };
-        if GetSaveFileNameW(&mut ofn) != 0 {
-            let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0);
-            let path = String::from_utf16_lossy(&file_buf[..end]);
-            if std::fs::write(&path, get_edit_text()).is_ok() { *current_file().lock().unwrap() = path; update_title(); return true; }
-        }
-        false
-    }
-}
-fn toggle_dark() {
-    let mut d = dark_mode().lock().unwrap(); *d = !*d;
-    unsafe {
-        CheckMenuItem(GetMenu(MAIN_HWND), ID_DARK as UINT, if *d { MF_CHECKED } else { MF_UNCHECKED });
-        InvalidateRect(MAIN_HWND, null_mut(), 1);
-        if !EDIT_HWND.is_null() { InvalidateRect(EDIT_HWND, null_mut(), 1); }
-        if !NUM_HWND.is_null() { InvalidateRect(NUM_HWND, null_mut(), 1); }
-    }
-}
-fn toggle_wrap() {
-    unsafe {
-        let mut w = wrap_mode().lock().unwrap(); *w = !*w;
-        CheckMenuItem(GetMenu(MAIN_HWND), ID_WRAP as UINT, if *w { MF_CHECKED } else { MF_UNCHECKED });
-        if EDIT_HWND.is_null() { return; }
-        let mut style = GetWindowLongW(EDIT_HWND, GWL_STYLE) as DWORD;
-        if *w { style &= !(WS_HSCROLL | ES_AUTOHSCROLL); } else { style |= WS_HSCROLL | ES_AUTOHSCROLL; }
-        SetWindowLongW(EDIT_HWND, GWL_STYLE, style as i32);
-        SetWindowPos(EDIT_HWND, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-        update_line_numbers();
-        InvalidateRect(EDIT_HWND, null_mut(), 1);
-    }
-}
-fn show_help(hwnd: HWND) {
-    unsafe { MessageBoxW(hwnd, to_wide("MiniEdit v6:\n\nFile: New (Ctrl+N) / Open (Ctrl+O) / Save (Ctrl+S)\nSearch: Find (Ctrl+F)\nView: Dark Mode / Word Wrap\nLine numbers repeat when line wraps").as_ptr(), to_wide("Help").as_ptr(), MB_OK | MB_ICONINFORMATION); }
-}
-fn do_find_next() {
-    unsafe {
-        if FIND_EDIT_HWND.is_null() { return; }
-        let len = GetWindowTextLengthW(FIND_EDIT_HWND);
-        if len == 0 { return; }
-        let mut buf = vec![0u16; (len + 1) as usize];
-        GetWindowTextW(FIND_EDIT_HWND, buf.as_mut_ptr(), len + 1);
-        let needle = String::from_utf16_lossy(&buf[..len as usize]);
-        if needle.is_empty() { return; }
-        let needle_w = to_wide(&needle);
-        let mut sel_start: i32 = 0; let mut sel_end: i32 = 0;
-        SendMessageW(EDIT_HWND, EM_GETSEL, &mut sel_start as *mut i32 as WPARAM, &mut sel_end as *mut i32 as LPARAM);
-        let mut ft = FINDTEXTW { chrg: CHARRANGE { cp_min: sel_end, cp_max: -1 }, lpstr_text: needle_w.as_ptr() };
-        let found = SendMessageW(EDIT_HWND, EM_FINDTEXTW, 0, &mut ft as *mut FINDTEXTW as LPARAM) as i32;
-        if found >= 0 { SendMessageW(EDIT_HWND, EM_SETSEL, found as WPARAM, (found + needle.len() as i32) as LPARAM); SetFocus(EDIT_HWND); }
-        else {
-            let mut ft2 = FINDTEXTW { chrg: CHARRANGE { cp_min: 0, cp_max: -1 }, lpstr_text: needle_w.as_ptr() };
-            let f2 = SendMessageW(EDIT_HWND, EM_FINDTEXTW, 0, &mut ft2 as *mut FINDTEXTW as LPARAM) as i32;
-            if f2 >= 0 { SendMessageW(EDIT_HWND, EM_SETSEL, f2 as WPARAM, (f2 + needle.len() as i32) as LPARAM); }
-            else { MessageBoxW(MAIN_HWND, to_wide("Not found").as_ptr(), to_wide("Find").as_ptr(), MB_OK); }
-        }
-    }
-}
-unsafe extern "system" fn find_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    match msg {
-        WM_CREATE => {
-            let h_inst = GetModuleHandleW(null_mut());
-            let font = GetStockObject(DEFAULT_GUI_FONT);
-            let edit = CreateWindowExW(0, to_wide("EDIT").as_ptr(), null_mut(), WS_CHILD | WS_VISIBLE | WS_HSCROLL | ES_AUTOHSCROLL, 10, 10, 260, 26, hwnd, FIND_EDIT_ID as HMENU, h_inst, null_mut());
-            FIND_EDIT_HWND = edit;
-            SendMessageW(edit, WM_SETFONT, font as WPARAM, 1);
-            let btn = CreateWindowExW(0, to_wide("BUTTON").as_ptr(), to_wide("Find Next").as_ptr(), WS_CHILD | WS_VISIBLE, 280, 10, 90, 26, hwnd, ID_FIND_NEXT as HMENU, h_inst, null_mut());
-            SendMessageW(btn, WM_SETFONT, font as WPARAM, 1);
-            SetFocus(edit); 0
-        }
-        WM_COMMAND => { if (wparam & 0xFFFF) as usize == ID_FIND_NEXT { do_find_next(); } 0 }
-        WM_CLOSE => { DestroyWindow(hwnd); FIND_HWND = null_mut(); 0 }
-        WM_DESTROY => { FIND_HWND = null_mut(); 0 }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-fn open_find_window() {
-    unsafe {
-        if !FIND_HWND.is_null() { SetFocus(FIND_HWND); return; }
-        let h_inst = GetModuleHandleW(null_mut());
-        let cls_name = to_wide("MiniFind");
-        let cls = WNDCLASSEXW { cb_size: std::mem::size_of::<WNDCLASSEXW>() as UINT, style: 0, lpfn_wnd_proc: Some(find_proc), cb_cls_extra: 0, cb_wnd_extra: 0, h_instance: h_inst, h_icon: LoadIconW(null_mut(), IDI_APPLICATION), h_cursor: LoadCursorW(null_mut(), IDC_ARROW), hbr_background: (COLOR_BTNFACE + 1) as HBRUSH, lpsz_menu_name: null_mut(), lpsz_class_name: cls_name.as_ptr(), h_icon_sm: null_mut() };
-        RegisterClassExW(&cls);
-        let hwnd = CreateWindowExW(0, cls_name.as_ptr(), to_wide("Find - MiniEdit").as_ptr(), WS_OVERLAPPEDWINDOW & !0x00040000 | WS_VISIBLE, 300, 300, 400, 90, MAIN_HWND, null_mut(), h_inst, null_mut());
-        FIND_HWND = hwnd; ShowWindow(hwnd, SW_SHOW); UpdateWindow(hwnd);
-    }
-}
+fn get_text() -> String { unsafe { let len = SendMessageW(EDIT_HWND, WM_GETTEXTLENGTH, 0, 0) as usize; let mut buf = vec![0u16; len + 1]; SendMessageW(EDIT_HWND, WM_GETTEXT, (len + 1) as WPARAM, buf.as_mut_ptr() as LPARAM); String::from_utf16_lossy(&buf[..len]) } }
+fn set_text(s: &str) { unsafe { SendMessageW(EDIT_HWND, WM_SETTEXT, 0, to_wide(s).as_ptr() as LPARAM); } }
+fn get_search_text() -> String { unsafe { let len = SendMessageW(SEARCH_HWND, WM_GETTEXTLENGTH, 0, 0) as usize; let mut buf = vec![0u16; len + 1]; SendMessageW(SEARCH_HWND, WM_GETTEXT, (len + 1) as WPARAM, buf.as_mut_ptr() as LPARAM); String::from_utf16_lossy(&buf[..len]) } }
+fn decode_bytes(bytes: Vec<u8>) -> String { unsafe { if ENC_ASCII { bytes.iter().map(|b| if *b < 128 { *b as char } else { '?' }).collect() } else { String::from_utf8_lossy(&bytes).to_string() } } }
+fn encode_text(txt: &str) -> Vec<u8> { unsafe { if ENC_ASCII { txt.chars().map(|c| if (c as u32) < 128 { c as u8 } else { b'?' }).collect() } else { txt.as_bytes().to_vec() } } }
+fn update_gutter() { unsafe { let txt = get_text(); let per: usize = if WRAP { ((CLIENT_W - 80) / 8).max(20) as usize } else { usize::MAX }; let mut s = String::new(); let mut first = true; if txt.is_empty() { s = "1".to_string(); } else { for (idx, line) in txt.lines().enumerate() { let len = line.chars().count(); let segs: usize = if WRAP { ((len + per - 1) / per).max(1) } else { 1 }; for _ in 0..segs { if !first { s.push_str("\r\n"); } first = false; s.push_str(&(idx + 1).to_string()); } } if txt.ends_with('\n') { s.push_str("\r\n"); s.push_str(&(txt.lines().count() + 1).to_string()); } } SendMessageW(GUTTER_HWND, WM_SETTEXT, 0, to_wide(&s).as_ptr() as LPARAM); } }
+fn sync_gutter_scroll() { unsafe { let main_top = SendMessageW(EDIT_HWND, EM_GETFIRSTVISIBLELINE, 0, 0); let gut_top = SendMessageW(GUTTER_HWND, EM_GETFIRSTVISIBLELINE, 0, 0); let diff = main_top - gut_top; if diff != 0 { SendMessageW(GUTTER_HWND, EM_LINESCROLL, 0, diff); } } }
+fn update_status() { unsafe { let mut s = 0usize; let mut e = 0usize; SendMessageW(EDIT_HWND, EM_GETSEL, &mut s as *mut usize as WPARAM, &mut e as *mut usize as LPARAM); let line = SendMessageW(EDIT_HWND, EM_LINEFROMCHAR, s as WPARAM, 0) as i32; let line_start = SendMessageW(EDIT_HWND, EM_LINEINDEX, line as WPARAM, 0) as usize; let col = s - line_start; let txt = get_text(); let total_lines = txt.lines().count().max(1); let status = format!("  Line {} / {}   Col {}   |   {}   |   Wrap {}   |   {}   |   Right-click = Copy/Paste", line + 1, total_lines, col + 1, if DARK { "Dark" } else { "Light" }, if WRAP { "ON" } else { "OFF" }, if ENC_ASCII { "ASCII" } else { "UTF-8" }); SetWindowTextW(STATUS_HWND, to_wide(&status).as_ptr()); } }
+fn refresh_all() { update_gutter(); sync_gutter_scroll(); update_status(); }
+fn do_find() { unsafe { let needle = get_search_text(); if needle.is_empty() || needle == "Search..." { return; } let text = get_text(); let start = SEARCH_FROM; let found = text[start..].find(&needle).map(|i| i + start).or_else(|| text.find(&needle)); if let Some(pos) = found { let end = pos + needle.len(); SendMessageW(EDIT_HWND, EM_SETSEL, pos as WPARAM, end as LPARAM); SendMessageW(EDIT_HWND, EM_SCROLLCARET, 0, 0); SetFocus(EDIT_HWND); SEARCH_FROM = end; update_status(); sync_gutter_scroll(); } else { SEARCH_FROM = 0; MessageBoxW(MAIN_HWND, to_wide("Not found").as_ptr(), to_wide("Find").as_ptr(), MB_OK); } } }
+fn subclass_edit() { unsafe { if OLD_EDIT_PROC == 0 { OLD_EDIT_PROC = SetWindowLongPtrW(EDIT_HWND, GWLP_WNDPROC, edit_proc as isize); } else { SetWindowLongPtrW(EDIT_HWND, GWLP_WNDPROC, edit_proc as isize); } } }
+fn recreate_edit() { unsafe { let old = get_text(); let h_inst = GetModuleHandleW(null_mut()); DestroyWindow(EDIT_HWND); let mut style: DWORD = WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN; if !WRAP { style |= WS_HSCROLL | ES_AUTOHSCROLL; } EDIT_HWND = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("").as_ptr(), style, 50, 30, 850, 540, MAIN_HWND, null_mut(), h_inst, null_mut()); subclass_edit(); set_text(&old); SetFocus(EDIT_HWND); refresh_all(); } }
+fn layout() { unsafe { let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 }; GetClientRect(MAIN_HWND, &mut r); let w = r.right; let h = r.bottom; CLIENT_W = w; MoveWindow(SEARCH_HWND, 5, 4, 200, 22, 1); let btn = GetDlgItemRaw(MAIN_HWND, 1010); MoveWindow(btn, 210, 4, 70, 22, 1); MoveWindow(GUTTER_HWND, 0, 30, 50, h - 58, 1); MoveWindow(EDIT_HWND, 50, 30, w - 50, h - 58, 1); MoveWindow(STATUS_HWND, 0, h - 28, w, 28, 1); } }
+#[link(name = "user32")] extern "system" { #[link_name = "GetDlgItem"] fn GetDlgItemRaw(hwnd: HWND, id: i32) -> HWND; }
+fn do_open() { unsafe { let filter = to_wide("Text Files (*.txt)\0*.txt\0Rust Files (*.rs)\0*.rs\0All Files (*.*)\0*.*\0"); let title = to_wide("Open File"); let def_ext = to_wide("txt"); let mut file_buf = vec![0u16; 260]; let mut ofn = OPENFILENAMEW { l_struct_size: std::mem::size_of::<OPENFILENAMEW>() as DWORD, hwnd_owner: MAIN_HWND, h_instance: null_mut(), lpstr_filter: filter.as_ptr(), lpstr_custom_filter: null_mut(), n_max_cust_filter: 0, n_filter_index: 1, lpstr_file: file_buf.as_mut_ptr(), n_max_file: 260, lpstr_file_title: null_mut(), n_max_file_title: 0, lpstr_initial_dir: null_mut(), lpstr_title: title.as_ptr(), flags: OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY, n_file_offset: 0, n_file_extension: 0, lpstr_def_ext: def_ext.as_ptr(), l_cust_data: 0, lpfn_hook: null_mut(), lp_template_name: null_mut(), pv_reserved: null_mut(), dw_reserved: 0, flags_ex: 0 }; if GetOpenFileNameW(&mut ofn) != 0 { let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0); let path = String::from_utf16_lossy(&file_buf[..end]); if let Ok(bytes) = std::fs::read(&path) { set_text(&decode_bytes(bytes)); CUR_FILE = path; refresh_all(); } } } }
+fn do_save() -> bool { unsafe { if CUR_FILE.is_empty() { return do_save_as(); } std::fs::write(&CUR_FILE, encode_text(&get_text())).is_ok() } }
+fn do_save_as() -> bool { unsafe { let filter = to_wide("Text Files (*.txt)\0*.txt\0Rust Files (*.rs)\0*.rs\0All Files (*.*)\0*.*\0"); let title = to_wide("Save File As"); let def_ext = to_wide("txt"); let mut file_buf = vec![0u16; 260]; let mut ofn = OPENFILENAMEW { l_struct_size: std::mem::size_of::<OPENFILENAMEW>() as DWORD, hwnd_owner: MAIN_HWND, h_instance: null_mut(), lpstr_filter: filter.as_ptr(), lpstr_custom_filter: null_mut(), n_max_cust_filter: 0, n_filter_index: 1, lpstr_file: file_buf.as_mut_ptr(), n_max_file: 260, lpstr_file_title: null_mut(), n_max_file_title: 0, lpstr_initial_dir: null_mut(), lpstr_title: title.as_ptr(), flags: OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY, n_file_offset: 0, n_file_extension: 0, lpstr_def_ext: def_ext.as_ptr(), l_cust_data: 0, lpfn_hook: null_mut(), lp_template_name: null_mut(), pv_reserved: null_mut(), dw_reserved: 0, flags_ex: 0 }; if GetSaveFileNameW(&mut ofn) != 0 { let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0); let path = String::from_utf16_lossy(&file_buf[..end]); if std::fs::write(&path, encode_text(&get_text())).is_ok() { CUR_FILE = path; return true; } } false } }
+fn show_context_menu(x: i32, y: i32) { unsafe { let menu = CreatePopupMenu(); AppendMenuW(menu, MF_STRING, ID_COPY, to_wide("Copy").as_ptr()); AppendMenuW(menu, MF_STRING, ID_PASTE, to_wide("Paste").as_ptr()); AppendMenuW(menu, MF_STRING, ID_SELECTALL, to_wide("Select All").as_ptr()); AppendMenuW(menu, MF_SEPARATOR, 0, null_mut()); let enc_menu = CreatePopupMenu(); AppendMenuW(enc_menu, MF_STRING | if !ENC_ASCII { MF_CHECKED } else { MF_UNCHECKED }, ID_ENC_UTF8, to_wide("UTF-8").as_ptr()); AppendMenuW(enc_menu, MF_STRING | if ENC_ASCII { MF_CHECKED } else { MF_UNCHECKED }, ID_ENC_ASCII, to_wide("ASCII").as_ptr()); AppendMenuW(menu, MF_POPUP, enc_menu as usize, to_wide("Encoding").as_ptr()); let cmd = TrackPopupMenu(menu, TPM_RETURNCMD, x, y, 0, MAIN_HWND, null_mut()); DestroyMenu(menu); match cmd as usize { ID_COPY => { SendMessageW(EDIT_HWND, WM_COPY, 0, 0); } ID_PASTE => { SendMessageW(EDIT_HWND, WM_PASTE, 0, 0); } ID_SELECTALL => { SendMessageW(EDIT_HWND, EM_SETSEL, 0, -1); } ID_ENC_UTF8 => { ENC_ASCII = false; update_status(); } ID_ENC_ASCII => { ENC_ASCII = true; update_status(); } _ => {} } } }
+unsafe extern "system" fn edit_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT { if msg == WM_CONTEXTMENU { let x = (lparam & 0xFFFF) as i32; let y = ((lparam >> 16) & 0xFFFF) as i32; show_context_menu(x, y); return 0; } CallWindowProcW(OLD_EDIT_PROC, hwnd, msg, wparam, lparam) }
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
-        WM_CREATE => {
-            MAIN_HWND = hwnd;
-            let h_inst = GetModuleHandleW(null_mut());
-            let font = GetStockObject(DEFAULT_GUI_FONT);
-            MAIN_FONT = font as HFONT;
-            DARK_BRUSH = CreateSolidBrush(0x1E1E1E);
-            LIGHT_BRUSH = CreateSolidBrush(0xFFFFFF);
-            NUM_BRUSH = CreateSolidBrush(0xF0F0F0);
-
-            let menu = CreateMenu();
-            let file_menu = CreatePopupMenu();
-            AppendMenuW(file_menu, MF_STRING, ID_NEW, to_wide("New\tCtrl+N").as_ptr());
-            AppendMenuW(file_menu, MF_STRING, ID_OPEN, to_wide("Open...\tCtrl+O").as_ptr());
-            AppendMenuW(file_menu, MF_STRING, ID_SAVE, to_wide("Save\tCtrl+S").as_ptr());
-            AppendMenuW(file_menu, MF_STRING, ID_SAVEAS, to_wide("Save As...").as_ptr());
-            AppendMenuW(file_menu, MF_SEPARATOR, 0, null_mut());
-            AppendMenuW(file_menu, MF_STRING, ID_EXIT, to_wide("Exit").as_ptr());
-            AppendMenuW(menu, MF_POPUP, file_menu as usize, to_wide("File").as_ptr());
-            let edit_menu = CreatePopupMenu();
-            AppendMenuW(edit_menu, MF_STRING, ID_FIND, to_wide("Find...\tCtrl+F").as_ptr());
-            AppendMenuW(menu, MF_POPUP, edit_menu as usize, to_wide("Search").as_ptr());
-            let view_menu = CreatePopupMenu();
-            AppendMenuW(view_menu, MF_STRING, ID_DARK, to_wide("Dark Mode").as_ptr());
-            AppendMenuW(view_menu, MF_STRING, ID_WRAP, to_wide("Word Wrap").as_ptr());
-            AppendMenuW(menu, MF_POPUP, view_menu as usize, to_wide("View").as_ptr());
-            let help_menu = CreatePopupMenu();
-            AppendMenuW(help_menu, MF_STRING, ID_HELP, to_wide("How to use...\tF1").as_ptr());
-            AppendMenuW(menu, MF_POPUP, help_menu as usize, to_wide("Help").as_ptr());
-            SetMenu(hwnd, menu);
-            CheckMenuItem(menu, ID_WRAP as UINT, MF_CHECKED);
-
-            let num = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("1").as_ptr(), WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_CENTER | ES_AUTOVSCROLL, 0, 0, 50, 100, hwnd, NUM_ID as HMENU, h_inst, null_mut());
-            NUM_HWND = num;
-            SendMessageW(num, WM_SETFONT, font as WPARAM, 1);
-
-            let edit = CreateWindowExW(0, to_wide("EDIT").as_ptr(), null_mut(), WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, 50, 0, 100, 100, hwnd, EDIT_ID as HMENU, h_inst, null_mut());
-            EDIT_HWND = edit;
-            SendMessageW(edit, WM_SETFONT, font as WPARAM, 1);
-            set_edit_text("Welcome to MiniEdit v6!\r\n\r\nNow line numbers are synced.\r\nTry typing a very long line here that wraps to 2 or 3 visual lines, you will see the same number repeated on the left, so you know it is still the same logical line.\r\n\r\nLine 5 is here.");
-            update_line_numbers();
-
-            let status = CreateWindowExW(0, to_wide("STATIC").as_ptr(), to_wide("  Word Wrap ON - Numbers repeat on wrap  |  Ctrl+F Find  |  View > Dark Mode").as_ptr(), WS_CHILD | WS_VISIBLE | SS_CENTER, 0, 0, 100, 28, hwnd, null_mut(), h_inst, null_mut());
-            STATUS_HWND = status;
-            SendMessageW(status, WM_SETFONT, font as WPARAM, 1);
-            SetFocus(edit);
-            0
-        }
-        WM_CTLCOLOREDIT => {
-            let dark = *dark_mode().lock().unwrap();
-            let hdc = wparam as HDC;
-            if lparam as HWND == NUM_HWND { SetTextColor(hdc, 0x808080); SetBkColor(hdc, 0xF0F0F0); return NUM_BRUSH as LRESULT; }
-            if dark { SetTextColor(hdc, 0xFFFFFF); SetBkColor(hdc, 0x1E1E1E); return DARK_BRUSH as LRESULT; }
-            SetTextColor(hdc, 0x000000); SetBkColor(hdc, 0xFFFFFF); return LIGHT_BRUSH as LRESULT;
-        }
-        WM_CTLCOLORSTATIC => {
-            let dark = *dark_mode().lock().unwrap();
-            let hdc = wparam as HDC;
-            if dark { SetTextColor(hdc, 0xFFFFFF); SetBkColor(hdc, 0x2D2D2D); return DARK_BRUSH as LRESULT; }
-            SetTextColor(hdc, 0x000000); SetBkColor(hdc, 0xF0F0F0); return NUM_BRUSH as LRESULT;
-        }
-        WM_COMMAND => {
-            let id = (wparam & 0xFFFF) as usize;
-            let code = (wparam >> 16) & 0xFFFF;
-            if lparam as HWND == EDIT_HWND && (code == EN_CHANGE || code == EN_VSCROLL) { update_line_numbers(); sync_numbers_scroll(); return 0; }
-            match id {
-                ID_NEW => do_new(),
-                ID_OPEN => do_open(),
-                ID_SAVE => { do_save(); }
-                ID_SAVEAS => { do_save_as(); }
-                ID_FIND => open_find_window(),
-                ID_DARK => toggle_dark(),
-                ID_WRAP => toggle_wrap(),
-                ID_EXIT => { DestroyWindow(hwnd); }
-                ID_HELP => show_help(hwnd),
-                _ => {}
-            }
-            0
-        }
-        WM_VSCROLL => { sync_numbers_scroll(); DefWindowProcW(hwnd, msg, wparam, lparam) }
-        WM_KEYDOWN => {
-            let ctrl = (GetKeyState(VK_CONTROL) as u16) & 0x8000 != 0;
-            if ctrl {
-                match wparam as u8 as char {
-                    'n' | 'N' => { do_new(); return 0; }
-                    'o' | 'O' => { do_open(); return 0; }
-                    's' | 'S' => { do_save(); return 0; }
-                    'f' | 'F' => { open_find_window(); return 0; }
-                    _ => {}
-                }
-            }
-            if wparam == VK_F1 { show_help(hwnd); return 0; }
-            DefWindowProcW(hwnd, msg, wparam, lparam)
-        }
-        WM_SIZE => {
-            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            GetClientRect(hwnd, &mut r);
-            let w = r.right - r.left; let h = r.bottom - r.top;
-            if !NUM_HWND.is_null() { MoveWindow(NUM_HWND, 0, 0, 50, h - 28, 1); }
-            if !EDIT_HWND.is_null() { MoveWindow(EDIT_HWND, 50, 0, w - 50, h - 28, 1); }
-            if !STATUS_HWND.is_null() { MoveWindow(STATUS_HWND, 0, h - 28, w, 28, 1); }
-            update_line_numbers();
-            0
-        }
-        WM_CLOSE => {
-            let text = get_edit_text();
-            if !text.trim().is_empty() {
-                let res = MessageBoxW(hwnd, to_wide("Do you want to save before closing?").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_YESNOCANCEL);
-                if res == IDYES { do_save(); }
-                if res == IDCANCEL { return 0; }
-            }
-            DestroyWindow(hwnd); 0
-        }
+        WM_CREATE => { MAIN_HWND = hwnd; BRUSH_DARK = CreateSolidBrush(0x001E1E1E); BRUSH_LIGHT = CreateSolidBrush(0x00FFFFFF); BRUSH_GUTTER = CreateSolidBrush(0x00F0F0F0); let h_inst = GetModuleHandleW(null_mut()); let menu = CreateMenu(); let file_menu = CreatePopupMenu(); AppendMenuW(file_menu, MF_STRING, ID_NEW, to_wide("New\tCtrl+N").as_ptr()); AppendMenuW(file_menu, MF_STRING, ID_OPEN, to_wide("Open...\tCtrl+O").as_ptr()); AppendMenuW(file_menu, MF_STRING, ID_SAVE, to_wide("Save\tCtrl+S").as_ptr()); AppendMenuW(file_menu, MF_STRING, ID_SAVEAS, to_wide("Save As...").as_ptr()); AppendMenuW(file_menu, MF_SEPARATOR, 0, null_mut()); AppendMenuW(file_menu, MF_STRING, ID_EXIT, to_wide("Exit").as_ptr()); AppendMenuW(menu, MF_POPUP, file_menu as usize, to_wide("File").as_ptr()); let view_menu = CreatePopupMenu(); AppendMenuW(view_menu, MF_STRING, ID_DARK, to_wide("Dark Mode").as_ptr()); AppendMenuW(view_menu, MF_STRING, ID_WRAP, to_wide("Word Wrap").as_ptr()); AppendMenuW(menu, MF_POPUP, view_menu as usize, to_wide("View").as_ptr()); let help_menu = CreatePopupMenu(); AppendMenuW(help_menu, MF_STRING, ID_HELP, to_wide("How to use...\tF1").as_ptr()); AppendMenuW(menu, MF_POPUP, help_menu as usize, to_wide("Help").as_ptr()); SetMenu(hwnd, menu); CheckMenuItem(menu, ID_WRAP as UINT, MF_CHECKED); SEARCH_HWND = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("Search...").as_ptr(), WS_CHILD | WS_VISIBLE | 0x2000000, 5, 4, 200, 22, hwnd, null_mut(), h_inst, null_mut()); CreateWindowExW(0, to_wide("BUTTON").as_ptr(), to_wide("Find").as_ptr(), WS_CHILD | WS_VISIBLE, 210, 4, 70, 22, hwnd, 1010 as HMENU, h_inst, null_mut()); GUTTER_HWND = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("1").as_ptr(), WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY, 0, 30, 50, 540, hwnd, null_mut(), h_inst, null_mut()); EDIT_HWND = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("MiniEdit - Type here...\r\n").as_ptr(), WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, 50, 30, 850, 540, hwnd, null_mut(), h_inst, null_mut()); subclass_edit(); STATUS_HWND = CreateWindowExW(0, to_wide("STATIC").as_ptr(), to_wide("  Line 1").as_ptr(), WS_CHILD | WS_VISIBLE, 0, 572, 900, 28, hwnd, null_mut(), h_inst, null_mut()); SetFocus(EDIT_HWND); refresh_all(); 0 }
+        WM_CTLCOLOREDIT => { let ctrl = lparam as HWND; if ctrl == GUTTER_HWND { SetTextColor(wparam as HDC, 0x00808080); SetBkColor(wparam as HDC, 0x00F0F0F0); return BRUSH_GUTTER as LRESULT; } if DARK { SetTextColor(wparam as HDC, 0x00FFFFFF); SetBkColor(wparam as HDC, 0x001E1E1E); BRUSH_DARK as LRESULT } else { SetTextColor(wparam as HDC, 0x00000000); SetBkColor(wparam as HDC, 0x00FFFFFF); BRUSH_LIGHT as LRESULT } }
+        WM_SIZE => { layout(); refresh_all(); 0 }
+        WM_COMMAND => { let id = (wparam & 0xFFFF) as usize; let code = (wparam >> 16) & 0xFFFF; let sender = lparam as HWND; if sender == EDIT_HWND && code == EN_CHANGE { refresh_all(); return 0; } if sender == EDIT_HWND && code == EN_VSCROLL { sync_gutter_scroll(); return 0; } match id { ID_NEW => { set_text(""); CUR_FILE = String::new(); refresh_all(); } ID_OPEN => { do_open(); } ID_SAVE => { do_save(); } ID_SAVEAS => { do_save_as(); } ID_DARK => { DARK = !DARK; CheckMenuItem(GetMenu(hwnd), ID_DARK as UINT, if DARK { MF_CHECKED } else { MF_UNCHECKED }); InvalidateRect(hwnd, null_mut(), 1); InvalidateRect(EDIT_HWND, null_mut(), 1); InvalidateRect(GUTTER_HWND, null_mut(), 1); update_status(); } ID_WRAP => { WRAP = !WRAP; CheckMenuItem(GetMenu(hwnd), ID_WRAP as UINT, if WRAP { MF_CHECKED } else { MF_UNCHECKED }); recreate_edit(); layout(); } ID_FIND_BTN => { SEARCH_FROM = 0; do_find(); } ID_HELP => { MessageBoxW(hwnd, to_wide("Type to write.\r\nCtrl+N New, Ctrl+O Open, Ctrl+S Save\r\nRight-click = Copy / Paste / Select All / Encoding").as_ptr(), to_wide("Help").as_ptr(), MB_OK); } ID_EXIT => { DestroyWindow(hwnd); } _ => {} } 0 }
+        WM_CLOSE => { let text = get_text(); if !text.trim().is_empty() { let res = MessageBoxW(hwnd, to_wide("Do you want to save before closing?").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_YESNOCANCEL); if res == IDYES { do_save(); } if res == IDCANCEL { return 0; } } DestroyWindow(hwnd); 0 }
         WM_DESTROY => { PostQuitMessage(0); 0 }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
-
-fn main() {
-    unsafe {
-        let h_instance = GetModuleHandleW(null_mut());
-        let class_name = to_wide("MiniEdit");
-        let title = to_wide("MiniEdit - Untitled");
-        let cls = WNDCLASSEXW { cb_size: std::mem::size_of::<WNDCLASSEXW>() as UINT, style: 0, lpfn_wnd_proc: Some(wnd_proc), cb_cls_extra: 0, cb_wnd_extra: 0, h_instance, h_icon: LoadIconW(null_mut(), IDI_APPLICATION), h_cursor: LoadCursorW(null_mut(), IDC_ARROW), hbr_background: (COLOR_BTNFACE + 1) as HBRUSH, lpsz_menu_name: null_mut(), lpsz_class_name: class_name.as_ptr(), h_icon_sm: null_mut() };
-        RegisterClassExW(&cls);
-        let hwnd = CreateWindowExW(0, class_name.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 900, 600, null_mut(), null_mut(), h_instance, null_mut());
-        ShowWindow(hwnd, SW_SHOW); UpdateWindow(hwnd);
-        let mut msg = MSG { hwnd: null_mut(), message: 0, wparam: 0, lparam: 0, time: 0, pt: POINT { x: 0, y: 0 } };
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 { TranslateMessage(&msg); DispatchMessageW(&msg); }
-    }
-}
+fn main() { unsafe { let h_instance = GetModuleHandleW(null_mut()); let class_name = to_wide("MiniEdit"); let title = to_wide("MiniEdit - Stable v13"); let cls = WNDCLASSEXW { cb_size: std::mem::size_of::<WNDCLASSEXW>() as UINT, style: 0, lpfn_wnd_proc: Some(wnd_proc), cb_cls_extra: 0, cb_wnd_extra: 0, h_instance, h_icon: LoadIconW(null_mut(), 32512 as *const u16), h_cursor: LoadCursorW(null_mut(), 32512 as *const u16), hbr_background: (15 + 1) as HWND, lpsz_menu_name: null_mut(), lpsz_class_name: class_name.as_ptr(), h_icon_sm: null_mut() }; RegisterClassExW(&cls); let hwnd = CreateWindowExW(0, class_name.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 900, 600, null_mut(), null_mut(), h_instance, null_mut()); ShowWindow(hwnd, SW_SHOW); UpdateWindow(hwnd); let mut msg = MSG { hwnd: null_mut(), message: 0, wparam: 0, lparam: 0, time: 0, pt: POINT { x: 0, y: 0 } }; while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 { TranslateMessage(&msg); DispatchMessageW(&msg); } } }
