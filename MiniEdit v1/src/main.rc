@@ -31,6 +31,8 @@ const WM_SIZE: UINT = 0x0005;
 const WM_COMMAND: UINT = 0x0111;
 const WM_CLOSE: UINT = 0x0010;
 const WM_CTLCOLOREDIT: UINT = 0x0133;
+const WM_CTLCOLORSTATIC: UINT = 0x0138;
+const WM_ERASEBKGND: UINT = 0x0014;
 const WM_CONTEXTMENU: UINT = 0x007B;
 const WM_CHAR: UINT = 0x0102;
 const WM_GETTEXT: UINT = 0x000D;
@@ -123,6 +125,7 @@ const GWLP_WNDPROC: i32 = -4;
     fn GetKeyState(key: i32) -> i16;
     fn SetFocus(hwnd: HWND) -> HWND;
     fn InvalidateRect(hwnd: HWND, rect: *const RECT, erase: i32) -> i32;
+    fn FillRect(hdc: HDC, rect: *const RECT, brush: HBRUSH) -> i32;
     fn SetWindowLongPtrW(hwnd: HWND, index: i32, new_proc: isize) -> isize;
     fn SetWindowLongW(hwnd: HWND, index: i32, new_proc: i32) -> i32;
     fn CallWindowProcW(old_proc: isize, hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
@@ -319,8 +322,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
         WM_CREATE => {
             MAIN_HWND = hwnd;
             BRUSH_DARK = CreateSolidBrush(0x001E1E1E);
-            BRUSH_LIGHT = CreateSolidBrush(0x00FFFFFF);
-            BRUSH_GUTTER = CreateSolidBrush(0x00F0F0F0);
+            BRUSH_LIGHT = CreateSolidBrush(0x00505050);
+            BRUSH_GUTTER = CreateSolidBrush(0x00444444);
             let h_inst = GetModuleHandleW(null_mut());
             let menu = CreateMenu();
             let file_menu = CreatePopupMenu();
@@ -372,9 +375,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
         }
         WM_CTLCOLOREDIT => {
             let ctrl = lparam as HWND;
-            if ctrl == GUTTER_HWND { SetTextColor(wparam as HDC, 0x00808080); SetBkColor(wparam as HDC, 0x00F0F0F0); return BRUSH_GUTTER as LRESULT; }
-            if DARK { SetTextColor(wparam as HDC, 0x00FFFFFF); SetBkColor(wparam as HDC, 0x001E1E1E); BRUSH_DARK as LRESULT } else { SetTextColor(wparam as HDC, 0x00000000); SetBkColor(wparam as HDC, 0x00FFFFFF); BRUSH_LIGHT as LRESULT }
+            if ctrl == GUTTER_HWND { if DARK { SetTextColor(wparam as HDC, 0x00BBBBBB); SetBkColor(wparam as HDC, 0x001E1E1E); return BRUSH_DARK as LRESULT; } else { SetTextColor(wparam as HDC, 0x00BBBBBB); SetBkColor(wparam as HDC, 0x00444444); return BRUSH_GUTTER as LRESULT; } }
+            if DARK { SetTextColor(wparam as HDC, 0x00FFFFFF); SetBkColor(wparam as HDC, 0x001E1E1E); BRUSH_DARK as LRESULT } else { SetTextColor(wparam as HDC, 0x00FFFFFF); SetBkColor(wparam as HDC, 0x00505050); BRUSH_LIGHT as LRESULT }
         }
+        WM_CTLCOLORSTATIC => {
+            let ctrl = lparam as HWND;
+            if ctrl == STATUS_HWND { if DARK { SetTextColor(wparam as HDC, 0x00FFFFFF); SetBkColor(wparam as HDC, 0x001E1E1E); return BRUSH_DARK as LRESULT; } else { SetTextColor(wparam as HDC, 0x00FFFFFF); SetBkColor(wparam as HDC, 0x00444444); return BRUSH_GUTTER as LRESULT; } }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_ERASEBKGND => { let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 }; GetClientRect(hwnd, &mut r); let b = if DARK { BRUSH_DARK } else { BRUSH_GUTTER }; FillRect(wparam as HDC, &r, b); 1 }
         WM_SIZE => { layout(); refresh_all(); 0 }
         WM_COMMAND => {
             let id = (wparam & 0xFFFF) as usize;
@@ -401,7 +410,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
                 ID_FORMAT => { do_format_all(); }
                 // Next / Prev Chunk handled above.
                 // Next / Prev Chunk handled above.
-                ID_DARK => { DARK = !DARK; CheckMenuItem(GetMenu(hwnd), ID_DARK as UINT, if DARK { MF_CHECKED } else { MF_UNCHECKED }); InvalidateRect(hwnd, null_mut(), 1); InvalidateRect(EDIT_HWND, null_mut(), 1); InvalidateRect(GUTTER_HWND, null_mut(), 1); update_status(); }
+                ID_DARK => { DARK = !DARK; CheckMenuItem(GetMenu(hwnd), ID_DARK as UINT, if DARK { MF_CHECKED } else { MF_UNCHECKED }); InvalidateRect(hwnd, null_mut(), 1); InvalidateRect(EDIT_HWND, null_mut(), 1); InvalidateRect(GUTTER_HWND, null_mut(), 1); InvalidateRect(STATUS_HWND, null_mut(), 1); update_status(); }
                 ID_WRAP => { WRAP = !WRAP; CheckMenuItem(GetMenu(hwnd), ID_WRAP as UINT, if WRAP { MF_CHECKED } else { MF_UNCHECKED }); recreate_edit(); layout(); }
                 ID_FIND_BTN => { SEARCH_FROM = 0; do_find(); }
                 ID_HELP => { MessageBoxW(hwnd, to_wide("MiniEdit - MiniEdit - About\n\nThe goal of this program is to work on any PC and to be lightweight.\n\nIt runs on weak and strong PCs, with any RAM, and uses as little memory as possible.\nBig files open in VIRTUAL mode, with only a small chunk in RAM.\n\nMiniEdit - MiniEdit").as_ptr(), to_wide("About MiniEdit").as_ptr(), MB_OK); }
@@ -420,7 +429,7 @@ fn main() {
         let h_instance = GetModuleHandleW(null_mut());
         let class_name = to_wide("MiniEdit");
         let title = to_wide("MiniEdit");
-        let cls = WNDCLASSEXW { cb_size: std::mem::size_of::<WNDCLASSEXW>() as UINT, style: 0, lpfn_wnd_proc: Some(wnd_proc), cb_cls_extra: 0, cb_wnd_extra: 0, h_instance, h_icon: LoadIconW(null_mut(), 32512 as *const u16), h_cursor: LoadCursorW(null_mut(), 32512 as *const u16), hbr_background: (15 + 1) as HWND, lpsz_menu_name: null_mut(), lpsz_class_name: class_name.as_ptr(), h_icon_sm: null_mut() };
+        let cls = WNDCLASSEXW { cb_size: std::mem::size_of::<WNDCLASSEXW>() as UINT, style: 0, lpfn_wnd_proc: Some(wnd_proc), cb_cls_extra: 0, cb_wnd_extra: 0, h_instance, h_icon: LoadIconW(null_mut(), 32512 as *const u16), h_cursor: LoadCursorW(null_mut(), 32512 as *const u16), hbr_background: CreateSolidBrush(0x00444444) as HWND, lpsz_menu_name: null_mut(), lpsz_class_name: class_name.as_ptr(), h_icon_sm: null_mut() };
         RegisterClassExW(&cls);
         let hwnd = CreateWindowExW(0, class_name.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 900, 600, null_mut(), null_mut(), h_instance, null_mut());
         ShowWindow(hwnd, SW_SHOW);
