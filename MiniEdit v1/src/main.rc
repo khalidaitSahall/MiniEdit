@@ -70,18 +70,13 @@ const ID_DARK: usize = 1008;
 const ID_WRAP: usize = 1009;
 const ID_FIND_BTN: usize = 1010;
 const ID_FORMAT: usize = 1011;
-const ID_TO_HEX: usize = 1017;
-const ID_TO_TEXT: usize = 1018;
-const ID_TO_ASCII: usize = 1019;
-const ID_SHOW_STATS: usize = 1014;
-const ID_UNDO: usize = 1015;
 const ID_COPY: usize = 2001;
 const ID_PASTE: usize = 2002;
 const ID_SELECTALL: usize = 2003;
-const ID_ENC_UTF8: usize = 2004;
-const ID_ENC_ASCII: usize = 2005;
-const ID_NEXT_CHUNK: usize = 1012;
-const ID_PREV_CHUNK: usize = 1013;
+const ID_TO_HEX: usize = 1017;
+const ID_TO_TEXT: usize = 1018;
+const ID_SHOW_STATS: usize = 1014;
+const ID_UNDO: usize = 1015;
 const EN_CHANGE: usize = 0x300;
 const EN_VSCROLL: usize = 0x402;
 const TPM_RETURNCMD: UINT = 0x0100;
@@ -136,7 +131,6 @@ static mut SEARCH_HWND: HWND = null_mut();
 static mut CUR_FILE: String = String::new();
 static mut DARK: bool = false;
 static mut WRAP: bool = true;
-static mut ENC_ASCII: bool = false;
 static mut ENC_HEX: bool = false;
 static mut SEARCH_LAST: String = String::new();
 static mut OLD_SEARCH_PROC: isize = 0;
@@ -163,8 +157,8 @@ fn to_wide(s: &str) -> Vec<u16> { OsStr::new(s).encode_wide().chain(once(0)).col
 fn get_text() -> String { unsafe { let len = SendMessageW(EDIT_HWND, WM_GETTEXTLENGTH, 0, 0) as usize; let mut buf = vec![0u16; len + 1]; SendMessageW(EDIT_HWND, WM_GETTEXT, (len + 1) as WPARAM, buf.as_mut_ptr() as LPARAM); String::from_utf16_lossy(&buf[..len]) } }
 fn set_text(s: &str) { unsafe { SendMessageW(EDIT_HWND, WM_SETTEXT, 0, to_wide(s).as_ptr() as LPARAM); } }
 fn get_search_text() -> String { unsafe { let len = SendMessageW(SEARCH_HWND, WM_GETTEXTLENGTH, 0, 0) as usize; let mut buf = vec![0u16; len + 1]; SendMessageW(SEARCH_HWND, WM_GETTEXT, (len + 1) as WPARAM, buf.as_mut_ptr() as LPARAM); String::from_utf16_lossy(&buf[..len]) } }
-fn decode_bytes(bytes: &[u8]) -> String { unsafe { if ENC_HEX { let mut s = String::new(); for (i, b) in bytes.iter().enumerate() { if i > 0 { if i % 16 == 0 { s.push_str("\r\n"); } else { s.push(' '); } } s.push_str(&format!("{:02X}", b)); } return s; } if ENC_ASCII { bytes.iter().map(|b| if *b < 128 { *b as char } else { '?' }).collect() } else { String::from_utf8_lossy(bytes).to_string() } } }
-fn encode_text(txt: &str) -> Vec<u8> { unsafe { if ENC_HEX { let clean: String = txt.chars().filter(|c| c.is_ascii_hexdigit()).collect(); let mut out = Vec::new(); let b = clean.as_bytes(); let mut i = 0; while i + 1 < b.len() { let h = std::str::from_utf8(&b[i..i+2]).unwrap_or("00"); if let Ok(v) = u8::from_str_radix(h, 16) { out.push(v); } i += 2; } return out; } if ENC_ASCII { txt.chars().map(|c| if (c as u32) < 128 { c as u8 } else { b'?' }).collect() } else { txt.as_bytes().to_vec() } } }
+fn decode_bytes(bytes: &[u8]) -> String { unsafe { if ENC_HEX { let mut s = String::new(); for (i, b) in bytes.iter().enumerate() { if i > 0 { if i % 16 == 0 { s.push_str("\r\n"); } else { s.push(' '); } } s.push_str(&format!("{:02X}", b)); } return s; } else { String::from_utf8_lossy(bytes).to_string() } } }
+fn encode_text(txt: &str) -> Vec<u8> { unsafe { if ENC_HEX { let clean: String = txt.chars().filter(|c| c.is_ascii_hexdigit()).collect(); let mut out = Vec::new(); let b = clean.as_bytes(); let mut i = 0; while i + 1 < b.len() { let h = std::str::from_utf8(&b[i..i+2]).unwrap_or("00"); if let Ok(v) = u8::from_str_radix(h, 16) { out.push(v); } i += 2; } return out; } else { txt.as_bytes().to_vec() } } }
 fn read_chunk(path: &str, start: u64, len: u64) -> Vec<u8> {
     let mut f = match File::open(path) { Ok(f) => f, Err(_) => return Vec::new() };
     let _ = f.seek(SeekFrom::Start(start));
@@ -217,51 +211,49 @@ fn format_code(txt: &str) -> String {
     if txt.ends_with('\n') { res.push_str("\r\n"); }
     res
 }
-fn do_format_all() { unsafe { if VIRTUAL_MODE { MessageBoxW(MAIN_HWND, to_wide("Format disabled in Virtual Mode").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); return; } if IN_FORMAT { return; } IN_FORMAT = true; let mut s = 0usize; let mut e = 0usize; SendMessageW(EDIT_HWND, EM_GETSEL, &mut s as *mut usize as WPARAM, &mut e as *mut usize as LPARAM); let formatted = format_code(&get_text()); set_text(&formatted); let pos = s.min(formatted.len()); SendMessageW(EDIT_HWND, EM_SETSEL, pos as WPARAM, pos as LPARAM); IN_FORMAT = false; refresh_all(); } }
+fn do_format_all() { unsafe { if VIRTUAL_MODE { MessageBoxW(MAIN_HWND, to_wide("Format disabled in Virtual Mode").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); return; } if IN_FORMAT { return; } IN_FORMAT = true; let mut s = 0usize; let mut e = 0usize; SendMessageW(EDIT_HWND, EM_GETSEL, &mut s as *mut usize as WPARAM, &mut e as *mut usize as LPARAM); let formatted = format_code(&get_text()); set_text(&formatted); let pos = s.min(formatted.len()); SendMessageW(EDIT_HWND, EM_SETSEL, pos as WPARAM, pos as LPARAM); IN_FORMAT = false; clear_undo(); refresh_all(); } }
 fn update_gutter() { unsafe { if VIRTUAL_MODE { let txt = get_text(); let mut s = String::new(); let n = txt.lines().count().max(1); for i in 0..n { if i > 0 { s.push_str("\r\n"); } s.push_str(&format!("~{}", i + 1)); } SendMessageW(GUTTER_HWND, WM_SETTEXT, 0, to_wide(&s).as_ptr() as LPARAM); return; } let txt = get_text(); let per: usize = if WRAP { ((CLIENT_W - 80) / 8).max(20) as usize } else { usize::MAX }; let mut s = String::new(); let mut first = true; if txt.is_empty() { s = "1".to_string(); } else { for (idx, line) in txt.lines().enumerate() { let len = line.chars().count(); let segs: usize = if WRAP { ((len + per - 1) / per).max(1) } else { 1 }; for _ in 0..segs { if !first { s.push_str("\r\n"); } first = false; s.push_str(&(idx + 1).to_string()); } } if txt.ends_with('\n') { s.push_str("\r\n"); s.push_str(&(txt.lines().count() + 1).to_string()); } } SendMessageW(GUTTER_HWND, WM_SETTEXT, 0, to_wide(&s).as_ptr() as LPARAM); } }
 fn sync_gutter_scroll() { unsafe { let main_top = SendMessageW(EDIT_HWND, EM_GETFIRSTVISIBLELINE, 0, 0); let gut_top = SendMessageW(GUTTER_HWND, EM_GETFIRSTVISIBLELINE, 0, 0); let diff = main_top - gut_top; if diff != 0 { SendMessageW(GUTTER_HWND, EM_LINESCROLL, 0, diff); } } }
-fn update_status() { unsafe { let mut s = 0usize; let mut e = 0usize; SendMessageW(EDIT_HWND, EM_GETSEL, &mut s as *mut usize as WPARAM, &mut e as *mut usize as LPARAM); let line = SendMessageW(EDIT_HWND, EM_LINEFROMCHAR, s as WPARAM, 0) as i32; let line_start = SendMessageW(EDIT_HWND, EM_LINEINDEX, line as WPARAM, 0) as usize; let col = s - line_start; let mode = if VIRTUAL_MODE { format!("VIRTUAL {:.1} MB / {:.1} MB", CHUNK_START as f64 / 1048576.0, FILE_SIZE as f64 / 1048576.0) } else { "NORMAL".to_string() }; let status = format!("  Line {} Col {} | {} | {} | Wrap {} | {}", line + 1, col + 1, mode, if DARK { "Dark" } else { "Light" }, if WRAP { "ON" } else { "OFF" }, if ENC_HEX { "HEX" } else if ENC_ASCII { "ASCII" } else { "UTF-8" }); SetWindowTextW(STATUS_HWND, to_wide(&status).as_ptr()); } }
+fn update_status() { unsafe { let mut s = 0usize; let mut e = 0usize; SendMessageW(EDIT_HWND, EM_GETSEL, &mut s as *mut usize as WPARAM, &mut e as *mut usize as LPARAM); let line = SendMessageW(EDIT_HWND, EM_LINEFROMCHAR, s as WPARAM, 0) as i32; let line_start = SendMessageW(EDIT_HWND, EM_LINEINDEX, line as WPARAM, 0) as usize; let col = s - line_start; let mode = if VIRTUAL_MODE { format!("VIRTUAL {:.1} MB / {:.1} MB", CHUNK_START as f64 / 1048576.0, FILE_SIZE as f64 / 1048576.0) } else { "NORMAL".to_string() }; let enc = if ENC_HEX { "HEX" } else { "UTF-8" }; let status = format!("  Line {} Col {} | {} | {} | Wrap {} | {}", line + 1, col + 1, mode, if DARK { "Dark" } else { "Light" }, if WRAP { "ON" } else { "OFF" }, enc); SetWindowTextW(STATUS_HWND, to_wide(&status).as_ptr()); } }
 fn refresh_all() { update_gutter(); sync_gutter_scroll(); update_status(); }
 fn do_find() {
-    // FIND - Search for the text typed in the search box.
-    // Behaviour (for other developers):
-    // - Type text in the top search box, press Enter or click Find.
-    // - First press: search from the top, select the first match, move the cursor to it.
-    // - Every next press: continue from after the last match, top -> bottom.
-    // - If the end is reached: wrap around and go back to the first match.
-    // - If there is only one match: it stays selected on that match every time.
-    // - If the text does not exist: show "Not found" and reset, next search starts from the top.
-    // - If the user types a NEW search word: reset and start again from the top.
+    // FIND - UTF-8 ONLY. No UTF-16 file storage, no UTF-16 buffer kept in RAM.
+    // File on disk = UTF-8 bytes. Text in Rust = UTF-8 String. That is the only copy we own.
+    // Windows EDIT control itself is UTF-16 inside Windows, we cannot change that,
+    // but we never store a UTF-16 copy: to_wide() is only a short bridge for one API call
+    // and it is freed right after. No double memory.
+    // For selection we do NOT build a UTF-16 string: we only COUNT UTF-16 units
+    // with chars().map(|c| c.len_utf16()).sum(), zero extra allocation.
     unsafe {
         let needle = get_search_text();
         if needle.is_empty() || needle == "Search..." {
             MessageBoxW(MAIN_HWND, to_wide("Type something to search for, then press Enter or Find.").as_ptr(), to_wide("Find").as_ptr(), MB_OK);
             return;
         }
-        if needle != SEARCH_LAST {
-            SEARCH_LAST = needle.clone();
-            SEARCH_FROM = 0;
-        }
+        if needle != SEARCH_LAST { SEARCH_LAST = needle.clone(); SEARCH_FROM = 0; }
         let text = get_text();
-        let total = text.matches(&needle).count();
+        let needle_low = needle.to_lowercase();
+        let text_low = text.to_lowercase();
+        let use_low = needle_low.len() == needle.len() && text_low.len() == text.len();
+        let search_text = if use_low { &text_low } else { &text };
+        let search_needle = if use_low { &needle_low } else { &needle };
+        let total = search_text.matches(search_needle.as_str()).count();
         if total == 0 {
-            SEARCH_FROM = 0;
-            SEARCH_LAST = String::new();
+            SEARCH_FROM = 0; SEARCH_LAST = String::new();
             MessageBoxW(MAIN_HWND, to_wide(&format!("Not found: '{}' - this text does not exist in this file.", needle)).as_ptr(), to_wide("Find").as_ptr(), MB_OK);
             return;
         }
-        let start = SEARCH_FROM.min(text.len());
-        let start = if text.get(start..).is_some() { start } else { 0 };
-        let mut found = text.get(start..).and_then(|s| s.find(&needle)).map(|i| i + start);
+        let start = SEARCH_FROM.min(search_text.len());
+        let start = if search_text.get(start..).is_some() { start } else { 0 };
+        let mut found = search_text.get(start..).and_then(|s| s.find(search_needle.as_str())).map(|i| i + start);
         let mut wrapped = false;
-        if found.is_none() && start > 0 {
-            found = text.find(&needle);
-            wrapped = found.is_some();
-        }
+        if found.is_none() && start > 0 { found = search_text.find(search_needle.as_str()); wrapped = found.is_some(); }
         if let Some(pos) = found {
             let end = pos + needle.len();
-            let current = text.get(..pos).map(|s| s.matches(&needle).count() + 1).unwrap_or(1);
-            SendMessageW(EDIT_HWND, EM_SETSEL, pos as WPARAM, end as LPARAM);
+            let current = search_text.get(..pos).map(|s| s.matches(search_needle.as_str()).count() + 1).unwrap_or(1);
+            let sel_start: usize = text.get(..pos).map(|s| s.chars().map(|c| c.len_utf16()).sum()).unwrap_or(pos);
+            let sel_end = sel_start + needle.chars().map(|c| c.len_utf16()).sum::<usize>();
+            SendMessageW(EDIT_HWND, EM_SETSEL, sel_start as WPARAM, sel_end as LPARAM);
             SendMessageW(EDIT_HWND, EM_SCROLLCARET, 0, 0);
             SetFocus(EDIT_HWND);
             SEARCH_FROM = end;
@@ -279,10 +271,9 @@ fn set_sel_pos(pos: i32) { unsafe { let pp = if pos < 0 { 0 } else { pos }; Send
 fn clear_undo() { unsafe { UNDO_STACK.clear(); LAST_TEXT = get_text(); } }
 fn record_change() { unsafe { if IN_UNDO { return; } let cur = get_text(); if cur == LAST_TEXT { return; } if cur.len() > 2000000 || LAST_TEXT.len() > 2000000 { LAST_TEXT = cur; UNDO_STACK.clear(); return; } let sel = get_sel_start(); UNDO_STACK.push(UndoEntry { text: std::mem::replace(&mut LAST_TEXT, cur), sel }); if UNDO_STACK.len() > 500 { UNDO_STACK.remove(0); } } }
 fn do_undo_custom() { unsafe { if UNDO_STACK.is_empty() { return; } let prev = UNDO_STACK.pop().unwrap(); LAST_TEXT = prev.text.clone(); IN_UNDO = true; set_text(&prev.text); IN_UNDO = false; set_sel_pos(prev.sel); update_status(); } }
-fn do_convert_to_hex() { unsafe { if ENC_HEX { return; } let txt = get_text(); let bytes = txt.as_bytes().to_vec(); ENC_HEX = true; ENC_ASCII = false; IN_FORMAT = true; IN_UNDO = true; set_text(&decode_bytes(&bytes)); IN_UNDO = false; IN_FORMAT = false; clear_undo(); update_status(); MessageBoxW(MAIN_HWND, to_wide("Converted to HEX. 16 bytes per line, like 41 42 43. Save now to save real bytes.").as_ptr(), to_wide("Convert").as_ptr(), MB_OK); } }
-fn do_convert_to_utf8() { unsafe { if !ENC_HEX && !ENC_ASCII { return; } let raw = encode_text(&get_text()); ENC_HEX = false; ENC_ASCII = false; IN_FORMAT = true; IN_UNDO = true; set_text(&String::from_utf8_lossy(&raw).to_string()); IN_UNDO = false; IN_FORMAT = false; clear_undo(); update_status(); MessageBoxW(MAIN_HWND, to_wide("Converted to Text (UTF-8).").as_ptr(), to_wide("Convert").as_ptr(), MB_OK); } }
-fn do_convert_to_ascii() { unsafe { if ENC_ASCII && !ENC_HEX { return; } let raw = encode_text(&get_text()); ENC_HEX = false; ENC_ASCII = true; IN_FORMAT = true; IN_UNDO = true; set_text(&decode_bytes(&raw)); IN_UNDO = false; IN_FORMAT = false; clear_undo(); update_status(); MessageBoxW(MAIN_HWND, to_wide("Converted to ASCII. Chars over 127 became '?'.").as_ptr(), to_wide("Convert").as_ptr(), MB_OK); } }
-fn show_stats() { unsafe { let txt = get_text(); let txt_bytes = txt.len(); let file_mb = FILE_SIZE as f64 / 1048576.0; let chunk_kb = if VIRTUAL_MODE { CHUNK_LEN / 1024 } else { txt_bytes as u64 / 1024 }; let mode = if VIRTUAL_MODE { "VIRTUAL (256KB chunk)" } else { "NORMAL" }; let enc = if ENC_HEX { "HEX" } else if ENC_HEX { "HEX" } else if ENC_ASCII { "ASCII" } else { "UTF-8" }; let msg = format!("File: {}\nFile size: {:.2} MB ({} bytes)\nMode: {}\nEncoding: {}\nText now in editor: {} bytes (~{} KB in RAM)\nChunk used: {} KB\nUndo steps: {}", if CUR_FILE.is_empty() { "(no file - new)".to_string() } else { CUR_FILE.clone() }, file_mb, FILE_SIZE, mode, enc, txt_bytes, txt_bytes / 1024, chunk_kb, UNDO_STACK.len()); MessageBoxW(MAIN_HWND, to_wide(&msg).as_ptr(), to_wide("File Info").as_ptr(), MB_OK); } }
+fn do_convert_to_hex() { unsafe { if ENC_HEX { return; } let txt = get_text(); let bytes = txt.as_bytes().to_vec(); ENC_HEX = true; IN_FORMAT = true; IN_UNDO = true; set_text(&decode_bytes(&bytes)); IN_UNDO = false; IN_FORMAT = false; clear_undo(); update_status(); MessageBoxW(MAIN_HWND, to_wide("Converted to HEX. 16 bytes per line, like 41 42 43. Save now to save real bytes.").as_ptr(), to_wide("Convert").as_ptr(), MB_OK); } }
+fn do_convert_to_utf8() { unsafe { if !ENC_HEX { return; } let raw = encode_text(&get_text()); ENC_HEX = false; IN_FORMAT = true; IN_UNDO = true; set_text(&String::from_utf8_lossy(&raw).to_string()); IN_UNDO = false; IN_FORMAT = false; clear_undo(); update_status(); MessageBoxW(MAIN_HWND, to_wide("Converted to Text (UTF-8).").as_ptr(), to_wide("Convert").as_ptr(), MB_OK); } }
+fn show_stats() { unsafe { let txt = get_text(); let txt_bytes = txt.len(); let file_mb = FILE_SIZE as f64 / 1048576.0; let chunk_kb = if VIRTUAL_MODE { CHUNK_LEN / 1024 } else { txt_bytes as u64 / 1024 }; let mode = if VIRTUAL_MODE { "VIRTUAL (256KB chunk)" } else { "NORMAL" }; let enc = if ENC_HEX { "HEX" } else { "UTF-8" }; let msg = format!("File: {}\nFile size: {:.2} MB ({} bytes)\nMode: {}\nEncoding: {}\nText now in editor: {} bytes (~{} KB in RAM)\nChunk used: {} KB\nUndo steps: {}", if CUR_FILE.is_empty() { "(no file - new)".to_string() } else { CUR_FILE.clone() }, file_mb, FILE_SIZE, mode, enc, txt_bytes, txt_bytes / 1024, chunk_kb, UNDO_STACK.len()); MessageBoxW(MAIN_HWND, to_wide(&msg).as_ptr(), to_wide("File Info").as_ptr(), MB_OK); } }
 fn ask_save_on_enter() -> bool { unsafe { let res = MessageBoxW(MAIN_HWND, to_wide("Do you want to save this file?").as_ptr(), to_wide("Save File?").as_ptr(), MB_YESNOCANCEL); if res == IDCANCEL { return false; } if res == IDYES { do_save(); } true } }
 unsafe extern "system" fn search_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT { if msg == WM_CONTEXTMENU { return 0; } if msg == 0x0007 { let cur = get_search_text(); if cur == "Search..." { SendMessageW(hwnd, WM_SETTEXT, 0, to_wide("").as_ptr() as LPARAM); } return CallWindowProcW(OLD_SEARCH_PROC, hwnd, msg, wparam, lparam); } if msg == 0x0008 { let cur = get_search_text(); if cur.is_empty() { SendMessageW(hwnd, WM_SETTEXT, 0, to_wide("Search...").as_ptr() as LPARAM); } return CallWindowProcW(OLD_SEARCH_PROC, hwnd, msg, wparam, lparam); } if msg == 0x0100 && wparam == 65 && GetKeyState(0x11) < 0 { SendMessageW(hwnd, EM_SETSEL, 0, -1); return 0; } if msg == WM_CHAR && wparam == 1 { SendMessageW(hwnd, EM_SETSEL, 0, -1); return 0; } if msg == WM_CHAR && wparam == 13 { do_find(); return 0; } CallWindowProcW(OLD_SEARCH_PROC, hwnd, msg, wparam, lparam) }
 fn subclass_search() { unsafe { #[cfg(target_pointer_width = "64")] { if OLD_SEARCH_PROC == 0 { OLD_SEARCH_PROC = SetWindowLongPtrW(SEARCH_HWND, GWLP_WNDPROC, search_proc as isize); } else { SetWindowLongPtrW(SEARCH_HWND, GWLP_WNDPROC, search_proc as isize); } } #[cfg(target_pointer_width = "32")] { let pr = search_proc as usize as i32; if OLD_SEARCH_PROC == 0 { OLD_SEARCH_PROC = SetWindowLongW(SEARCH_HWND, GWLP_WNDPROC, pr) as isize; } else { SetWindowLongW(SEARCH_HWND, GWLP_WNDPROC, pr); } } } }
@@ -290,7 +281,7 @@ fn subclass_edit() { unsafe { #[cfg(target_pointer_width = "32")] { let p = edit
 fn recreate_edit() { unsafe { let old = get_text(); let h_inst = GetModuleHandleW(null_mut()); DestroyWindow(EDIT_HWND); let mut style: DWORD = WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN; if !WRAP { style |= WS_HSCROLL | ES_AUTOHSCROLL; } EDIT_HWND = CreateWindowExW(0, to_wide("EDIT").as_ptr(), to_wide("").as_ptr(), style, 50, 30, 850, 540, MAIN_HWND, null_mut(), h_inst, null_mut()); subclass_edit(); set_text(&old); SetFocus(EDIT_HWND); refresh_all(); } }
 fn layout() { unsafe { let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 }; GetClientRect(MAIN_HWND, &mut r); let w = r.right; let h = r.bottom; CLIENT_W = w; MoveWindow(SEARCH_HWND, 5, 4, 200, 22, 1); let btn = GetDlgItemRaw(MAIN_HWND, 1010); MoveWindow(btn, 210, 4, 70, 22, 1); MoveWindow(GUTTER_HWND, 0, 30, 50, h - 58, 1); MoveWindow(EDIT_HWND, 50, 30, w - 50, h - 58, 1); MoveWindow(STATUS_HWND, 0, h - 28, w, 28, 1); } }
 fn make_ofn(filter: *const u16, title: *const u16, def_ext: *const u16, file_buf: *mut u16, flags: DWORD) -> OPENFILENAMEW { unsafe { OPENFILENAMEW { l_struct_size: std::mem::size_of::<OPENFILENAMEW>() as DWORD, hwnd_owner: MAIN_HWND, h_instance: null_mut(), lpstr_filter: filter, lpstr_custom_filter: null_mut(), n_max_cust_filter: 0, n_filter_index: 3, lpstr_file: file_buf, n_max_file: 260, lpstr_file_title: null_mut(), n_max_file_title: 0, lpstr_initial_dir: null_mut(), lpstr_title: title, flags, n_file_offset: 0, n_file_extension: 0, lpstr_def_ext: def_ext, l_cust_data: 0, lpfn_hook: null_mut(), lp_template_name: null_mut(), pv_reserved: null_mut(), dw_reserved: 0, flags_ex: 0 } } }
-fn do_open() { unsafe { let filter = to_wide("Text Files (*.txt)\0*.txt\0Rust Files (*.rs)\0*.rs\0All Files (*.*)\0*.*\0"); let title = to_wide("Open File"); let def_ext = to_wide("txt"); let mut file_buf = vec![0u16; 260]; let mut ofn = make_ofn(filter.as_ptr(), title.as_ptr(), def_ext.as_ptr(), file_buf.as_mut_ptr(), OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY); if GetOpenFileNameW(&mut ofn) != 0 { let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0); let path = String::from_utf16_lossy(&file_buf[..end]); let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0); FILE_SIZE = size; CUR_FILE = path.clone(); if size >= LARGE_LIMIT { VIRTUAL_MODE = true; CHUNK_START = 0; CHUNK_DIRTY = false; load_chunk(); MessageBoxW(MAIN_HWND, to_wide("Big file in VIRTUAL mode. Only 256KB in RAM.").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); } else if size >= SMALL_LIMIT { VIRTUAL_MODE = false; if let Ok(f) = File::open(&path) { let mut r = BufReader::with_capacity(65536, f); let mut bytes = Vec::new(); let _ = r.read_to_end(&mut bytes); set_text(&decode_bytes(&bytes)); } refresh_all(); } else { VIRTUAL_MODE = false; if let Ok(bytes) = std::fs::read(&path) { set_text(&format_code(&decode_bytes(&bytes))); refresh_all(); clear_undo(); SEARCH_FROM = 0; SEARCH_LAST = String::new(); } } } } }
+fn do_open() { unsafe { let filter = to_wide("Text Files (*.txt)\0*.txt\0Rust Files (*.rs)\0*.rs\0All Files (*.*)\0*.*\0"); let title = to_wide("Open File"); let def_ext = to_wide("txt"); let mut file_buf = vec![0u16; 260]; let mut ofn = make_ofn(filter.as_ptr(), title.as_ptr(), def_ext.as_ptr(), file_buf.as_mut_ptr(), OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY); if GetOpenFileNameW(&mut ofn) != 0 { let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0); let path = String::from_utf16_lossy(&file_buf[..end]); let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0); FILE_SIZE = size; CUR_FILE = path.clone(); if size >= LARGE_LIMIT { VIRTUAL_MODE = true; CHUNK_START = 0; CHUNK_DIRTY = false; load_chunk(); MessageBoxW(MAIN_HWND, to_wide("Big file in VIRTUAL mode. Only 256KB in RAM.").as_ptr(), to_wide("MiniEdit").as_ptr(), MB_OK); } else if size >= SMALL_LIMIT { VIRTUAL_MODE = false; if let Ok(f) = File::open(&path) { let mut r = BufReader::with_capacity(65536, f); let mut bytes = Vec::new(); let _ = r.read_to_end(&mut bytes); set_text(&decode_bytes(&bytes)); } refresh_all(); } else { VIRTUAL_MODE = false; if let Ok(bytes) = std::fs::read(&path) { set_text(&format_code(&decode_bytes(&bytes))); refresh_all(); clear_undo(); SEARCH_FROM = 0; SEARCH_LAST = String::new(); clear_undo(); SEARCH_FROM = 0; SEARCH_LAST = String::new(); } } } } }
 fn do_save() -> bool { unsafe { if CUR_FILE.is_empty() { return do_save_as(); } if VIRTUAL_MODE { return save_chunk_to_temp_then_replace(); } if let Ok(f) = File::create(&CUR_FILE) { let mut w = BufWriter::with_capacity(65536, f); let txt = get_text(); let bytes = encode_text(&txt); let mut off = 0usize; while off < bytes.len() { let n = (bytes.len() - off).min(65536); if w.write_all(&bytes[off..off + n]).is_err() { return false; } off += n; } let _ = w.flush(); return true; } false } }
 fn do_save_as() -> bool { unsafe { let filter = to_wide("Text Files (*.txt)\0*.txt\0Rust Files (*.rs)\0*.rs\0All Files (*.*)\0*.*\0"); let title = to_wide("Save File As"); let def_ext = to_wide("txt"); let mut file_buf = vec![0u16; 260]; { let cur = CUR_FILE.clone(); let w = to_wide(&cur); let n = w.len().min(259); file_buf[..n].copy_from_slice(&w[..n]); } let mut ofn = make_ofn(filter.as_ptr(), title.as_ptr(), def_ext.as_ptr(), file_buf.as_mut_ptr(), OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY); if GetSaveFileNameW(&mut ofn) != 0 { let end = file_buf.iter().position(|&c| c == 0).unwrap_or(0); let path = String::from_utf16_lossy(&file_buf[..end]); CUR_FILE = path; return do_save(); } false } }
 fn show_context_menu(x: i32, y: i32) { unsafe { let menu = CreatePopupMenu(); AppendMenuW(menu, MF_STRING, ID_COPY, to_wide("Copy").as_ptr()); AppendMenuW(menu, MF_STRING, ID_PASTE, to_wide("Paste").as_ptr()); AppendMenuW(menu, MF_STRING, ID_SELECTALL, to_wide("Select All").as_ptr()); let cmd = TrackPopupMenu(menu, TPM_RETURNCMD, x, y, 0, MAIN_HWND, null_mut()); DestroyMenu(menu); match cmd as usize { ID_COPY => { SendMessageW(EDIT_HWND, WM_COPY, 0, 0); } ID_PASTE => { SendMessageW(EDIT_HWND, WM_PASTE, 0, 0); } ID_SELECTALL => { SendMessageW(EDIT_HWND, EM_SETSEL, 0, -1); } _ => {} } } }
@@ -321,9 +312,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
             AppendMenuW(tools_menu, MF_SEPARATOR, 0, null_mut());
             AppendMenuW(tools_menu, MF_STRING, ID_TO_HEX, to_wide("Convert to HEX").as_ptr());
             AppendMenuW(tools_menu, MF_STRING, ID_TO_TEXT, to_wide("Convert to Text (UTF-8)").as_ptr());
-            AppendMenuW(tools_menu, MF_STRING, ID_TO_ASCII, to_wide("Convert to ASCII").as_ptr());
             AppendMenuW(tools_menu, MF_SEPARATOR, 0, null_mut());
             AppendMenuW(tools_menu, MF_STRING, ID_SHOW_STATS, to_wide("File Info - Size / Usage").as_ptr());
+            // Next/Prev Chunk removed - no decoration buttons.
             AppendMenuW(menu, MF_POPUP, tools_menu as usize, to_wide("Tools").as_ptr());
             let help_menu = CreatePopupMenu();
             AppendMenuW(help_menu, MF_STRING, ID_HELP, to_wide("How to use...").as_ptr());
@@ -361,15 +352,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
                 ID_UNDO => { do_undo_custom(); }
                 ID_TO_HEX => { do_convert_to_hex(); }
                 ID_TO_TEXT => { do_convert_to_utf8(); }
-                ID_TO_ASCII => { do_convert_to_ascii(); }
                 ID_SHOW_STATS => { show_stats(); }
                 ID_FORMAT => { do_format_all(); }
-                
-                
+                // Next Chunk removed.
+                // Prev Chunk removed.
                 ID_DARK => { DARK = !DARK; CheckMenuItem(GetMenu(hwnd), ID_DARK as UINT, if DARK { MF_CHECKED } else { MF_UNCHECKED }); InvalidateRect(hwnd, null_mut(), 1); InvalidateRect(EDIT_HWND, null_mut(), 1); InvalidateRect(GUTTER_HWND, null_mut(), 1); update_status(); }
                 ID_WRAP => { WRAP = !WRAP; CheckMenuItem(GetMenu(hwnd), ID_WRAP as UINT, if WRAP { MF_CHECKED } else { MF_UNCHECKED }); recreate_edit(); layout(); }
                 ID_FIND_BTN => { do_find(); }
-                ID_HELP => { MessageBoxW(hwnd, to_wide("Q1 - MiniEdit - How to use\n\nFile: New, Open (All Files), Save, Save As. Ctrl+S = Save As (rename + choose format).\nEdit: Ctrl+A = Select All, Ctrl+C / Ctrl+V = Copy / Paste.\nUndo: Ctrl+Z = back to your last edit, char by char. Even if you do Ctrl+A then Delete, Ctrl+Z brings it back.\nEnter = ask to save + new line. Find: type any text in the search box, press Enter or Find. First press goes to the first match, every next press goes to the next match top to bottom. If only one match exists, it stays on it. If not found, it says Not found.\nTools: Format Code, Convert to HEX, Convert to Text (UTF-8), Convert to ASCII, File Info - Size / Usage.\nView: Dark Mode, Word Wrap.\nFiles: small file = NORMAL mode. Big file over 100MB = VIRTUAL mode, only 256KB in RAM.\nRight-click: Copy, Paste, Select All.").as_ptr(), to_wide("How to use Q1").as_ptr(), MB_OK); }
+                ID_HELP => { MessageBoxW(hwnd, to_wide("Q1 - MiniEdit - How to use\n\nFile: New, Open (All Files), Save, Save As. Ctrl+S = Save As (rename + choose format).\nEdit: Ctrl+A = Select All, Ctrl+C / Ctrl+V = Copy / Paste.\nUndo: Ctrl+Z = back to your last edit.\nEnter = ask to save + new line. Find: type any text in the search box, press Enter or Find. It finds any language: Arabic, Chinese, English, symbols and code. It does not care about upper / lower case (hello finds Hello). First press goes to the first match, every next press goes to the next match top to bottom. If only one match, it stays on it. If not found, it says Not found.\nTools: Format Code, Convert to HEX, Convert to Text (UTF-8), File Info - Size / Usage.\nRight-click: Copy, Paste, Select All.").as_ptr(), to_wide("How to use Q1").as_ptr(), MB_OK); }
                 ID_EXIT => { DestroyWindow(hwnd); }
                 _ => {}
             }
