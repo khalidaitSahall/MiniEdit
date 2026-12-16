@@ -31,7 +31,7 @@ enum {
     ID_FIND_NEXT = 9002, ID_FIND_CLOSE = 9003, ID_FIND_REPLACE = 9004, ID_FIND_REPLACE_ALL = 9005
 };
 
-enum { LANG_TXT = 0, LANG_HTML = 1, LANG_CSS = 2, LANG_JS = 3, LANG_RUST = 4, LANG_C = 5, LANG_CPP = 6 };
+enum { LANG_TXT = 0, LANG_HTML = 1, LANG_CSS = 2, LANG_JS = 3, LANG_RUST = 4, LANG_C = 5, LANG_CPP = 6, LANG_PY = 7, LANG_JAVA = 8, LANG_ZIG = 9 };
 
 typedef struct {
     char file[MAX_PATH];
@@ -798,6 +798,9 @@ static int LangOfFile(void) {
     if (_stricmp(e, "css") == 0 || _stricmp(e, "scss") == 0) return LANG_CSS;
     if (_stricmp(e, "js") == 0 || _stricmp(e, "mjs") == 0 || _stricmp(e, "ts") == 0 || _stricmp(e, "jsx") == 0 || _stricmp(e, "tsx") == 0) return LANG_JS;
     if (_stricmp(e, "rs") == 0) return LANG_RUST;
+    if (_stricmp(e, "py") == 0 || _stricmp(e, "pyw") == 0) return LANG_PY;
+    if (_stricmp(e, "java") == 0) return LANG_JAVA;
+    if (_stricmp(e, "zig") == 0) return LANG_ZIG;
     if (_stricmp(e, "c") == 0 || _stricmp(e, "h") == 0) return LANG_C;
     if (_stricmp(e, "cpp") == 0 || _stricmp(e, "cxx") == 0 || _stricmp(e, "cc") == 0 || _stricmp(e, "hpp") == 0) return LANG_CPP;
     return LANG_TXT;
@@ -817,12 +820,22 @@ static int KwKind(int lang, const char *w) {
     static const char *tyRust[] = {"i8","i16","i32","i64","i128","isize","u8","u16","u32","u64","u128","usize","f32","f64","bool","char","str","String","Vec","Option","Result","Box","true","false",NULL};
     static const char *kwJS[] = {"function","var","let","const","if","else","for","while","do","switch","case","default","break","continue","return","typeof","new","this","class","extends","import","from","export","try","catch","finally","throw","async","await","in","of","instanceof","void","delete","yield","super",NULL};
     static const char *tyJS[] = {"true","false","null","undefined","NaN","Infinity",NULL};
-    static const char *propCSS[] = {"color","background","margin","padding","border","display","flex","width","height","font-size","font-family","position","top","left","right","bottom","z-index","overflow","cursor","text-align","line-height",NULL};
+    static const char *propCSS[] = {"color","background","background-color","background-image","margin","margin-top","margin-bottom","margin-left","margin-right","padding","padding-top","padding-bottom","padding-left","padding-right","border","border-radius","border-top","border-bottom","display","flex","flex-direction","justify-content","align-items","align-content","gap","grid","grid-template-columns","width","height","min-width","max-width","min-height","max-height","font-size","font-family","font-weight","position","top","left","right","bottom","z-index","overflow","overflow-x","overflow-y","cursor","text-align","line-height","letter-spacing","box-shadow","transition","transform","opacity","visibility","outline","list-style","white-space","vertical-align","float","clear","content","box-sizing",NULL};
+    static const char *valCSS[] = {"red","green","blue","white","black","yellow","orange","purple","pink","gray","grey","transparent","none","block","inline","inline-block","flex","grid","relative","absolute","fixed","sticky","static","solid","dashed","dotted","center","left","right","auto","bold","normal","italic","hidden","visible","scroll","cover","contain","pointer","row","column","wrap","nowrap","space-between","space-around","uppercase","lowercase","capitalize","underline",NULL};
+    static const char *kwPy[] = {"def","class","if","elif","else","for","while","return","import","from","as","pass","break","continue","try","except","finally","raise","with","lambda","and","or","not","in","is","global","nonlocal","assert","del","yield","async","await","match","case",NULL};
+    static const char *tyPy[] = {"True","False","None","int","float","str","bool","list","dict","set","tuple","bytes","object","print","len","range","type","self","cls",NULL};
+    static const char *kwJava[] = {"if","else","for","while","do","switch","case","default","break","continue","return","class","interface","enum","extends","implements","public","private","protected","static","final","abstract","new","this","super","try","catch","finally","throw","throws","import","package","void","instanceof","synchronized","volatile","transient","native","strictfp","goto","const",NULL};
+    static const char *tyJava[] = {"int","long","short","byte","char","float","double","boolean","String","Object","List","ArrayList","Map","HashMap","Set","void","true","false","null","var",NULL};
+    static const char *kwZig[] = {"fn","const","var","if","else","for","while","return","struct","enum","union","pub","usingnamespace","try","catch","defer","errdefer","switch","and","or","break","continue","test","comptime","inline","asm","unreachable","null","undefined","true","false","anytype","anyframe","async","await","suspend","resume","export",NULL};
+    static const char *tyZig[] = {"i8","i16","i32","i64","i128","isize","u8","u16","u32","u64","u128","usize","f16","f32","f64","f128","bool","void","type","anyerror","c_int","c_char","c_void",NULL};
     if (lang == LANG_C) { if (InList(w, kwC)) return 1; if (InList(w, tyC)) return 2; }
     else if (lang == LANG_CPP) { if (InList(w, kwCPP)) return 1; if (InList(w, tyCPP)) return 2; }
     else if (lang == LANG_RUST) { if (InList(w, kwRust)) return 1; if (InList(w, tyRust)) return 2; }
     else if (lang == LANG_JS) { if (InList(w, kwJS)) return 1; if (InList(w, tyJS)) return 2; }
-    else if (lang == LANG_CSS) { if (InList(w, propCSS)) return 1; }
+    else if (lang == LANG_CSS) { if (InList(w, propCSS)) return 1; if (InList(w, valCSS)) return 2; }
+    else if (lang == LANG_PY) { if (InList(w, kwPy)) return 1; if (InList(w, tyPy)) return 2; }
+    else if (lang == LANG_JAVA) { if (InList(w, kwJava)) return 1; if (InList(w, tyJava)) return 2; }
+    else if (lang == LANG_ZIG) { if (InList(w, kwZig)) return 1; if (InList(w, tyZig)) return 2; }
     return 0;
 }
 
@@ -851,8 +864,13 @@ static void RecomputeCmt(Buf *b) {
                 if (c == q) inStr = 0;
                 i++; continue;
             }
-            if (c == '/' && nx == '/') break;
-            if (c == '/' && nx == '*') { inBlock = 1; i += 2; continue; }
+            if (lang == LANG_PY) {
+                if (c == '#') break;
+                if (c == '"' && nx == '"' && s[i + 2] == '"') { i += 3; while (s[i] && !(s[i] == '"' && s[i + 1] == '"' && s[i + 2] == '"')) i++; if (s[i]) i += 3; continue; }
+                if (c == '\'' && nx == '\'' && s[i + 2] == '\'') { i += 3; while (s[i] && !(s[i] == '\'' && s[i + 1] == '\'' && s[i + 2] == '\'')) i++; if (s[i]) i += 3; continue; }
+            }
+            if (c == '/' && nx == '/' && lang != LANG_PY && lang != LANG_CSS) break;
+            if (c == '/' && nx == '*' && lang != LANG_PY) { inBlock = 1; i += 2; continue; }
             if (c == '"' || c == '\'') { inStr = 1; q = c; i++; continue; }
             i++;
         }
@@ -1018,11 +1036,19 @@ static void DrawLine(HDC hdc, int li, int y) {
             DrawTok(hdc, px, y + 2, s, st, i - st, COL_CMT);
             continue;
         }
-        if (s[i] == '/' && s[i + 1] == '/') {
+        if (lang == LANG_PY) {
+            if (s[i] == '#') { DrawTok(hdc, px, y + 2, s, i, len - i, COL_CMT); break; }
+            if (s[i] == '"' && i + 2 < len && s[i + 1] == '"' && s[i + 2] == '"') { int st = i; i += 3; while (i < len && !(s[i] == '"' && i + 2 < len && s[i + 1] == '"' && s[i + 2] == '"')) i++; if (i < len) i += 3; DrawTok(hdc, px, y + 2, s, st, i - st, COL_STR); continue; }
+            if (s[i] == '\'' && i + 2 < len && s[i + 1] == '\'' && s[i + 2] == '\'') { int st = i; i += 3; while (i < len && !(s[i] == '\'' && i + 2 < len && s[i + 1] == '\'' && s[i + 2] == '\'')) i++; if (i < len) i += 3; DrawTok(hdc, px, y + 2, s, st, i - st, COL_STR); continue; }
+            if (s[i] == '@') { int st = i++; while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '_')) i++; DrawTok(hdc, px, y + 2, s, st, i - st, COL_FN); continue; }
+        }
+        if (lang == LANG_CSS && (s[i] == '.' || s[i] == '#')) { int st = i++; while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '-')) i++; DrawTok(hdc, px, y + 2, s, st, i - st, COL_FN); continue; }
+        if (lang == LANG_ZIG && s[i] == '@') { int st = i++; while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '_')) i++; DrawTok(hdc, px, y + 2, s, st, i - st, COL_KW); continue; }
+        if (s[i] == '/' && s[i + 1] == '/' && lang != LANG_PY && lang != LANG_CSS) {
             DrawTok(hdc, px, y + 2, s, i, len - i, COL_CMT);
             break;
         }
-        if (s[i] == '/' && s[i + 1] == '*') {
+        if (s[i] == '/' && s[i + 1] == '*' && lang != LANG_PY) {
             int st = i; i += 2; inBlock = 1;
             while (i < len && !(s[i] == '*' && s[i + 1] == '/')) i++;
             if (i < len) { i += 2; inBlock = 0; }
@@ -1103,17 +1129,22 @@ static void DrawLineSeg(HDC hdc, int li, int y, int seg) {
     /* Wrap continuation: arrow in the empty gutter = same logical line, not a new line. */
     SetTextColor(hdc, E.dark ? RGB(120, 180, 255) : RGB(30, 90, 180));
     DrawUtf8(hdc, ED_GUTTER_W - 28, y + 2, "->", 2);
-    { /* Colored continuation: same token rules as DrawLine, limited to [st,en). Pre-scan [0,st) so a string / block comment / // opened in seg 0 stays colored here. */
+    { /* Colored continuation, same rules as DrawLine, limited to [st,en). */
         int lang = LangOfFile();
         if (lang == LANG_TXT) { SetTextColor(hdc, C_Fg()); DrawUtf8(hdc, ED_GUTTER_W, y + 2, s + st, en - st); }
         else {
             int inBlock = (t->cmt && li < t->lineCap && t->cmt[li]) ? 1 : 0;
             int inStr = 0; char strQ = 0;
             for (int pi = 0; pi < st;) {
+                if (lang == LANG_PY) {
+                    if (s[pi] == '#') { inStr = -1; break; }
+                    if (s[pi] == '"' && pi + 2 < st && s[pi + 1] == '"' && s[pi + 2] == '"') { pi += 3; while (pi < st && !(s[pi] == '"' && pi + 2 < st && s[pi + 1] == '"' && s[pi + 2] == '"')) pi++; if (pi < st) pi += 3; continue; }
+                    if (s[pi] == '\'' && pi + 2 < st && s[pi + 1] == '\'' && s[pi + 2] == '\'') { pi += 3; while (pi < st && !(s[pi] == '\'' && pi + 2 < st && s[pi + 1] == '\'' && s[pi + 2] == '\'')) pi++; if (pi < st) pi += 3; continue; }
+                }
                 if (inBlock) { if (s[pi] == '*' && pi + 1 < st && s[pi + 1] == '/') { inBlock = 0; pi += 2; } else pi++; continue; }
                 if (inStr) { if (s[pi] == '\\' && pi + 1 < st) pi += 2; else if (s[pi] == strQ) { inStr = 0; pi++; } else pi++; continue; }
-                if (s[pi] == '/' && pi + 1 < st && s[pi + 1] == '/') { inStr = -1; break; }
-                if (s[pi] == '/' && pi + 1 < st && s[pi + 1] == '*') { inBlock = 1; pi += 2; continue; }
+                if (s[pi] == '/' && pi + 1 < st && s[pi + 1] == '/' && lang != LANG_PY && lang != LANG_CSS) { inStr = -1; break; }
+                if (s[pi] == '/' && pi + 1 < st && s[pi + 1] == '*' && lang != LANG_PY) { inBlock = 1; pi += 2; continue; }
                 if (s[pi] == '"' || s[pi] == '\'') { inStr = 1; strQ = s[pi]; pi++; continue; }
                 pi++;
             }
@@ -1123,9 +1154,17 @@ static void DrawLineSeg(HDC hdc, int li, int y, int seg) {
             else if (inStr) { int bs = i; while (i < en) { if (s[i] == '\\' && i + 1 < en) { i += 2; continue; } if (s[i] == strQ) { i++; break; } i++; } DrawTok(hdc, ED_GUTTER_W, y + 2, s, bs, i - bs, COL_STR); }
             while (i < en) {
                 int px = ED_GUTTER_W + PrefixW(hdc, s + st, i - st);
+                if (lang == LANG_PY) {
+                    if (s[i] == '#') { DrawTok(hdc, px, y + 2, s, i, en - i, COL_CMT); break; }
+                    if (s[i] == '"' && i + 2 < en && s[i + 1] == '"' && s[i + 2] == '"') { int bs = i; i += 3; while (i < en && !(s[i] == '"' && i + 2 < en && s[i + 1] == '"' && s[i + 2] == '"')) i++; if (i < en) i += 3; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_STR); continue; }
+                    if (s[i] == '\'' && i + 2 < en && s[i + 1] == '\'' && s[i + 2] == '\'') { int bs = i; i += 3; while (i < en && !(s[i] == '\'' && i + 2 < en && s[i + 1] == '\'' && s[i + 2] == '\'')) i++; if (i < en) i += 3; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_STR); continue; }
+                    if (s[i] == '@') { int bs = i++; while (i < en && (isalnum((unsigned char)s[i]) || s[i] == '_')) i++; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_FN); continue; }
+                }
+                if (lang == LANG_CSS && (s[i] == '.' || s[i] == '#')) { int bs = i++; while (i < en && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '-')) i++; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_FN); continue; }
+                if (lang == LANG_ZIG && s[i] == '@') { int bs = i++; while (i < en && (isalnum((unsigned char)s[i]) || s[i] == '_')) i++; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_KW); continue; }
                 if (inBlock) { int bs = i; while (i < en && !(s[i] == '*' && i + 1 < en && s[i + 1] == '/')) i++; if (i < en) i += 2; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_CMT); inBlock = 0; continue; }
-                if (s[i] == '/' && i + 1 < en && s[i + 1] == '/') { DrawTok(hdc, px, y + 2, s, i, en - i, COL_CMT); break; }
-                if (s[i] == '/' && i + 1 < en && s[i + 1] == '*') { int bs = i; i += 2; inBlock = 1; while (i < en && !(s[i] == '*' && i + 1 < en && s[i + 1] == '/')) i++; if (i < en) { i += 2; inBlock = 0; } DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_CMT); continue; }
+                if (s[i] == '/' && i + 1 < en && s[i + 1] == '/' && lang != LANG_PY && lang != LANG_CSS) { DrawTok(hdc, px, y + 2, s, i, en - i, COL_CMT); break; }
+                if (s[i] == '/' && i + 1 < en && s[i + 1] == '*' && lang != LANG_PY) { int bs = i; i += 2; inBlock = 1; while (i < en && !(s[i] == '*' && i + 1 < en && s[i + 1] == '/')) i++; if (i < en) { i += 2; inBlock = 0; } DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_CMT); continue; }
                 if (lang == LANG_HTML && s[i] == '<') { int bs = i; while (i < en && s[i] != '>') i++; if (i < en) i++; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_KW); continue; }
                 if (s[i] == '#' && (lang == LANG_C || lang == LANG_CPP)) { DrawTok(hdc, px, y + 2, s, i, en - i, COL_PRE); break; }
                 if (s[i] == '"' || s[i] == '\'') { char q = s[i]; int bs = i++; while (i < en) { if (s[i] == '\\' && i + 1 < en) { i += 2; continue; } if (s[i] == q) { i++; break; } i++; } DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_STR); continue; }
