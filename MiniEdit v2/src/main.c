@@ -1,25 +1,36 @@
 /* MiEit-Pro - Full Single-File Win32 Editor
  * Build: zig cc main.c -o MiEit.exe -O2 -s -static -target x86_64-windows-gnu -Wl,--subsystem,windows -lgdi32 -luser32 -lkernel32
     */
-         #include <windows.h>
-                #include <stdio.h>
-                         #include <string.h>
-                                    #include <stdlib.h>
-                                                 #include <wchar.h>
-                                                                #include <ctype.h>
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <wchar.h>
+#include <ctype.h>
                                                                                  
-                                                                                                    #define ED_MAX_LINE 2048
-                                                                                                                         #define ED_MAX_TABS 8
-                                                                                                                                               #define ED_MAX_UNDO 50
-                                                                                                                                                 #define ED_GUTTER_W 56
-                                                                                                                                                   #define ED_HEADER_H 24
-                                                                                                                                                     #define ED_TABBAR_H 28
-                                                                                                                                                       #define ED_BOTTOM_H 38
-                                                                                                                                                         #define ED_STATUS_H 20
-                                                                                                                                                           #define ED_HSCROLL_H 16
-                                                                                                                                                             #define ED_SCROLL_W 14
-                                                                                                                                                               #define ED_FONT_MIN 10
-                                                                                                                                                                 #define ED_FONT_MAX 28
+#define ED_MAX_LINE 2048
+                                                                                                                        
+#define ED_MAX_TABS 8
+                                                                                                                                               
+#define ED_MAX_UNDO 50
+                                                                                                                                                 
+#define ED_GUTTER_W 56
+                                                                                                                                             
+#define ED_HEADER_H 24
+                                                                                                                                                     
+#define ED_TABBAR_H 28
+                                                                                                                                                       
+#define ED_BOTTOM_H 38
+                                                                                                                                                         
+#define ED_STATUS_H 20
+                                                                                                                                                           
+#define ED_HSCROLL_H 16
+                                                                                                                                                             
+#define ED_SCROLL_W 14
+                                                                                                                                                               
+#define ED_FONT_MIN 10
+                                                                                                                                                                 
+#define ED_FONT_MAX 28
                                                                                                                                                                    
                                                                                                                                                                      enum {
                                                                                                                                                                            IDM_NEW = 101, IDM_OPEN = 102, IDM_SAVE = 103, IDM_SAVEAS = 104, IDM_EXIT = 105,
