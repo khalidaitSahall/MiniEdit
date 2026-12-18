@@ -4,7 +4,7 @@
 /*
 ---------------------------------------            2026-12-18                ----------------------------------------------------
 */
-    
+
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -37,7 +37,7 @@ IDM_CTX_COPY = 501, IDM_CTX_CUT = 502, IDM_CTX_PASTE = 503, IDM_CTX_SELECTALL = 
 ID_FIND_NEXT = 9002, ID_FIND_CLOSE = 9003, ID_FIND_REPLACE = 9004, ID_FIND_REPLACE_ALL = 9005
 };
 
-enum { LANG_TXT = 0, LANG_HTML = 1, LANG_CSS = 2, LANG_JS = 3, LANG_RUST = 4, LANG_C = 5, LANG_CPP = 6, LANG_PY = 7, LANG_JAVA = 8, LANG_ZIG = 9 };
+enum { LANG_TXT = 0, LANG_HTML = 1, LANG_CSS = 2, LANG_JS = 3, LANG_RUST = 4, LANG_C = 5, LANG_CPP = 6, LANG_PY = 7, LANG_JAVA = 8, LANG_ZIG = 9, LANG_XML = 10, LANG_SH = 11, LANG_PS = 12, LANG_CS = 13, LANG_BAT = 14, LANG_JSON = 15, LANG_PHP = 16, LANG_GO = 17, LANG_MD = 18 };
 
 typedef struct {
 char file[MAX_PATH];
@@ -847,7 +847,17 @@ static int LangOfFile(void) {
 const char *dot = strrchr(CurBuf()->file, '.');
 if (!dot) return LANG_TXT;
 const char *e = dot + 1;
-if (_stricmp(e, "html") == 0 || _stricmp(e, "htm") == 0 || _stricmp(e, "xml") == 0) return LANG_HTML;
+if (_stricmp(e, "html") == 0 || _stricmp(e, "htm") == 0) return LANG_HTML;
+if (_stricmp(e, "xml") == 0 || _stricmp(e, "svg") == 0 || _stricmp(e, "xaml") == 0 || _stricmp(e, "plist") == 0) return LANG_XML;
+if (_stricmp(e, "sh") == 0 || _stricmp(e, "bash") == 0 || _stricmp(e, "zsh") == 0 || _stricmp(e, "ksh") == 0) return LANG_SH;
+if (_stricmp(e, "ps1") == 0 || _stricmp(e, "psm1") == 0 || _stricmp(e, "psd1") == 0) return LANG_PS;
+if (_stricmp(e, "cs") == 0) return LANG_CS;
+if (_stricmp(e, "bat") == 0 || _stricmp(e, "cmd") == 0) return LANG_BAT;
+if (_stricmp(e, "json") == 0 || _stricmp(e, "jsonc") == 0) return LANG_JSON;
+if (_stricmp(e, "php") == 0) return LANG_PHP;
+if (_stricmp(e, "go") == 0) return LANG_GO;
+if (_stricmp(e, "md") == 0 || _stricmp(e, "markdown") == 0) return LANG_MD;
+if (_stricmp(e, "yml") == 0 || _stricmp(e, "yaml") == 0 || _stricmp(e, "toml") == 0 || _stricmp(e, "ini") == 0 || _stricmp(e, "cfg") == 0) return LANG_SH;
 if (_stricmp(e, "css") == 0 || _stricmp(e, "scss") == 0) return LANG_CSS;
 if (_stricmp(e, "js") == 0 || _stricmp(e, "mjs") == 0 || _stricmp(e, "ts") == 0 || _stricmp(e, "jsx") == 0 || _stricmp(e, "tsx") == 0) return LANG_JS;
 if (_stricmp(e, "rs") == 0) return LANG_RUST;
@@ -881,12 +891,27 @@ static const char *kwJava[] = {"if","else","for","while","do","switch","case","d
 static const char *tyJava[] = {"int","long","short","byte","char","float","double","boolean","String","Object","List","ArrayList","Map","HashMap","Set","void","true","false","null","var",NULL};
 static const char *kwZig[] = {"fn","const","var","if","else","for","while","return","struct","enum","union","pub","usingnamespace","try","catch","defer","errdefer","switch","and","or","break","continue","test","comptime","inline","asm","unreachable","null","undefined","true","false","anytype","anyframe","async","await","suspend","resume","export",NULL};
 static const char *tyZig[] = {"i8","i16","i32","i64","i128","isize","u8","u16","u32","u64","u128","usize","f16","f32","f64","f128","bool","void","type","anyerror","c_int","c_char","c_void",NULL};
-if (lang == LANG_C) { if (InList(w, kwC)) return 1; if (InList(w, tyC)) return 2; }
+static const char *kwSh[] = {"echo","printf","read","if","then","else","elif","fi","for","while","until","do","done","case","esac","function","return","exit","break","continue","local","export","source","alias","unalias","set","unset","shift","test","cd","pwd","ls","cp","mv","rm","mkdir","rmdir","cat","grep","sed","awk","chmod","chown","sudo","apt","pacman","dnf","yum","git","curl","wget","tar","zip","unzip","true","false","in","select","time","trap","eval","exec","kill","sleep","touch","head","tail","find","xargs","sort","uniq","wc","date","whoami","hostname","env","which","type","declare","typeset","readonly","let","getopts","basename","dirname","realpath","mktemp","tee","diff","patch","make","gcc","clang","zig","cargo","python","python3","node","npm","docker","systemctl","service","mount","umount","df","du","ps","top","clear","history","jobs","fg","bg","wait","open","start","true","false",NULL};
+static const char *kwPS[] = {"echo","Write-Host","Write-Output","Write-Error","Write-Warning","Read-Host","if","else","elseif","foreach","for","while","do","switch","function","return","exit","break","continue","param","begin","process","end","try","catch","finally","throw","class","enum","using","namespace","in","filter","workflow","configuration","Get-ChildItem","Set-Location","Get-Location","Copy-Item","Move-Item","Remove-Item","New-Item","Get-Content","Set-Content","Add-Content","Test-Path","Join-Path","Split-Path","Resolve-Path","Invoke-Expression","Invoke-Command","Start-Process","Get-Process","Stop-Process","Get-Service","Start-Service","Stop-Service","Select-Object","Where-Object","ForEach-Object","Sort-Object","Measure-Object","Out-File","Out-Host","Format-Table","Format-List","Import-Module","Export-ModuleMember","Get-Command","Get-Help","Set-Variable","Get-Variable","Remove-Variable","Clear-Host","cls","cd","ls","dir","cp","mv","rm","cat","pwd","mkdir","rmdir","true","false","null",NULL};
+static const char *kwCS[] = {"if","else","for","foreach","while","do","switch","case","default","break","continue","return","goto","class","struct","interface","enum","namespace","using","public","private","protected","internal","static","virtual","override","abstract","sealed","async","await","new","this","base","try","catch","finally","throw","throws","in","out","ref","params","is","as","typeof","sizeof","lock","unsafe","extern","volatile","readonly","const","event","delegate","operator","implicit","explicit","fixed","checked","unchecked","stackalloc","when","yield","get","set","add","remove","value","var","dynamic","record","init","required","file","scoped",NULL};
+static const char *tyCS[] = {"int","long","short","byte","sbyte","char","float","double","decimal","bool","string","object","void","uint","ulong","ushort","nint","nuint","String","Object","List","Dictionary","HashSet","Task","Console","Math","DateTime","Guid","Exception","Array","Enumerable","true","false","null",NULL};
+static const char *kwBat[] = {"echo","set","if","else","for","goto","call","exit","pause","rem","REM","start","cd","chdir","dir","copy","xcopy","move","del","erase","mkdir","md","rmdir","rd","type","cls","title","color","pushd","popd","shift","choice","timeout","taskkill","tasklist","reg","net","sc","attrib","find","findstr","sort","more","attrib","ren","rename","exist","defined","errorlevel","not","in","do","off","on","local","endlocal","setlocal","enabledelayedexpansion","zig","gcc","clang","cargo","git","python","notepad","explorer",NULL};
+static const char *kwPhp[] = {"echo","print","if","else","elseif","for","foreach","while","do","switch","case","default","break","continue","return","function","class","interface","trait","extends","implements","public","private","protected","static","final","abstract","new","try","catch","finally","throw","namespace","use","as","global","const","var","require","require_once","include","include_once","instanceof","clone","fn","match","enum","readonly","yield","list","array","isset","empty","unset","die","exit",NULL};
+static const char *kwGo[] = {"package","import","func","var","const","type","struct","interface","map","chan","go","defer","return","if","else","for","range","switch","case","default","break","continue","goto","fallthrough","select",NULL};
+static const char *tyGo[] = {"int","int8","int16","int32","int64","uint","uint8","uint16","uint32","uint64","uintptr","float32","float64","complex64","complex128","bool","string","byte","rune","error","any","true","false","nil","iota","append","cap","close","copy","delete","len","make","new","panic","recover","print","println",NULL};
+if (lang == LANG_SH) { if (InList(w, kwSh)) return 1; }
+else if (lang == LANG_PS) { if (InList(w, kwPS)) return 1; }
+else if (lang == LANG_CS) { if (InList(w, kwCS)) return 1; if (InList(w, tyCS)) return 2; }
+else if (lang == LANG_BAT) { if (InList(w, kwBat)) return 1; }
+else if (lang == LANG_PHP) { if (InList(w, kwPhp)) return 1; }
+else if (lang == LANG_GO) { if (InList(w, kwGo)) return 1; if (InList(w, tyGo)) return 2; }
+else if (lang == LANG_JSON) { if (strcmp(w,"true")==0||strcmp(w,"false")==0||strcmp(w,"null")==0) return 2; }
+else if (lang == LANG_C) { if (InList(w, kwC)) return 1; if (InList(w, tyC)) return 2; }
 else if (lang == LANG_CPP) { if (InList(w, kwCPP)) return 1; if (InList(w, tyCPP)) return 2; }
 else if (lang == LANG_RUST) { if (InList(w, kwRust)) return 1; if (InList(w, tyRust)) return 2; }
 else if (lang == LANG_JS) { if (InList(w, kwJS)) return 1; if (InList(w, tyJS)) return 2; }
 else if (lang == LANG_CSS) { if (InList(w, propCSS)) return 1; if (InList(w, valCSS)) return 2; }
-else if (lang == LANG_PY) { if (InList(w, kwPy)) return 1; if (InList(w, tyPy)) return 2; }
+else if (lang == LANG_PY || lang == LANG_SH || lang == LANG_PS) { if (InList(w, kwPy)) return 1; if (InList(w, tyPy)) return 2; }
 else if (lang == LANG_JAVA) { if (InList(w, kwJava)) return 1; if (InList(w, tyJava)) return 2; }
 else if (lang == LANG_ZIG) { if (InList(w, kwZig)) return 1; if (InList(w, tyZig)) return 2; }
 return 0;
@@ -903,7 +928,7 @@ int i = 0, inStr = 0;
 char q = 0;
 while (s[i]) {
 char c = s[i], nx = s[i + 1];
-if (lang == LANG_HTML) {
+if (lang == LANG_HTML || lang == LANG_XML) {
 if (!inBlock && c == '<' && nx == '!' && s[i + 2] == '-' && s[i + 3] == '-') { inBlock = 1; i += 4; continue; }
 if (inBlock && c == '-' && nx == '-' && s[i + 2] == '>') { inBlock = 0; i += 3; continue; }
 i++; continue;
@@ -917,13 +942,13 @@ if (c == '\\' && nx) { i += 2; continue; }
 if (c == q) inStr = 0;
 i++; continue;
 }
-if (lang == LANG_PY) {
+if (lang == LANG_PY || lang == LANG_SH || lang == LANG_PS) {
 if (c == '#') break;
 if (c == '"' && nx == '"' && s[i + 2] == '"') { i += 3; while (s[i] && !(s[i] == '"' && s[i + 1] == '"' && s[i + 2] == '"')) i++; if (s[i]) i += 3; continue; }
 if (c == '\'' && nx == '\'' && s[i + 2] == '\'') { i += 3; while (s[i] && !(s[i] == '\'' && s[i + 1] == '\'' && s[i + 2] == '\'')) i++; if (s[i]) i += 3; continue; }
 }
-if (c == '/' && nx == '/' && lang != LANG_PY && lang != LANG_CSS) break;
-if (c == '/' && nx == '*' && lang != LANG_PY) { inBlock = 1; i += 2; continue; }
+if (c == '/' && nx == '/' && lang != LANG_PY && lang != LANG_CSS && lang != LANG_SH && lang != LANG_PS && lang != LANG_BAT && lang != LANG_MD && lang != LANG_JSON) break;
+if (c == '/' && nx == '*' && lang != LANG_PY && lang != LANG_SH && lang != LANG_PS && lang != LANG_BAT && lang != LANG_MD && lang != LANG_JSON) { inBlock = 1; i += 2; continue; }
 if (c == '"' || c == '\'') { inStr = 1; q = c; i++; continue; }
 i++;
 }
@@ -1059,7 +1084,7 @@ int i = 0;
 int inBlock = (t->cmt && li < t->lineCap && t->cmt[li]) ? 1 : 0;
 while (i < len) {
 int px = ED_GUTTER_W - xOff + PrefixW(hdc, s, i);
-if (lang == LANG_HTML) {
+if (lang == LANG_HTML || lang == LANG_XML) {
 if (inBlock) {
 int st = i;
 while (i < len && !(s[i] == '-' && s[i + 1] == '-' && s[i + 2] == '>')) i++;
@@ -1089,7 +1114,7 @@ if (i < len) { i += 2; inBlock = 0; }
 DrawTok(hdc, px, y + 2, s, st, i - st, COL_CMT);
 continue;
 }
-if (lang == LANG_PY) {
+if (lang == LANG_PY || lang == LANG_SH || lang == LANG_PS) {
 if (s[i] == '#') { DrawTok(hdc, px, y + 2, s, i, len - i, COL_CMT); break; }
 if (s[i] == '"' && i + 2 < len && s[i + 1] == '"' && s[i + 2] == '"') { int st = i; i += 3; while (i < len && !(s[i] == '"' && i + 2 < len && s[i + 1] == '"' && s[i + 2] == '"')) i++; if (i < len) i += 3; DrawTok(hdc, px, y + 2, s, st, i - st, COL_STR); continue; }
 if (s[i] == '\'' && i + 2 < len && s[i + 1] == '\'' && s[i + 2] == '\'') { int st = i; i += 3; while (i < len && !(s[i] == '\'' && i + 2 < len && s[i + 1] == '\'' && s[i + 2] == '\'')) i++; if (i < len) i += 3; DrawTok(hdc, px, y + 2, s, st, i - st, COL_STR); continue; }
@@ -1097,11 +1122,11 @@ if (s[i] == '@') { int st = i++; while (i < len && (isalnum((unsigned char)s[i])
 }
 if (lang == LANG_CSS && (s[i] == '.' || s[i] == '#')) { int st = i++; while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '-')) i++; DrawTok(hdc, px, y + 2, s, st, i - st, COL_FN); continue; }
 if (lang == LANG_ZIG && s[i] == '@') { int st = i++; while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '_')) i++; DrawTok(hdc, px, y + 2, s, st, i - st, COL_KW); continue; }
-if (s[i] == '/' && s[i + 1] == '/' && lang != LANG_PY && lang != LANG_CSS) {
+if (s[i] == '/' && s[i + 1] == '/' && lang != LANG_PY && lang != LANG_CSS && lang != LANG_SH && lang != LANG_PS && lang != LANG_BAT && lang != LANG_MD && lang != LANG_JSON) {
 DrawTok(hdc, px, y + 2, s, i, len - i, COL_CMT);
 break;
 }
-if (s[i] == '/' && s[i + 1] == '*' && lang != LANG_PY) {
+if (s[i] == '/' && s[i + 1] == '*' && lang != LANG_PY && lang != LANG_SH && lang != LANG_PS && lang != LANG_BAT && lang != LANG_MD && lang != LANG_JSON) {
 int st = i; i += 2; inBlock = 1;
 while (i < len && !(s[i] == '*' && s[i + 1] == '/')) i++;
 if (i < len) { i += 2; inBlock = 0; }
@@ -1129,9 +1154,17 @@ while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '.')) i++;
 DrawTok(hdc, px, y + 2, s, st, i - st, COL_NUM);
 continue;
 }
+if ((lang == LANG_SH || lang == LANG_PS || lang == LANG_PHP) && s[i] == '$') {
+int st = i++;
+if (s[i] == '{') { while (i < len && s[i] != '}') i++; if (i < len) i++; }
+else while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == ':' || s[i] == '?')) i++;
+DrawTok(hdc, px, y + 2, s, st, i - st, COL_TYPE);
+continue;
+}
+if (lang == LANG_MD && s[i] == '#') { DrawTok(hdc, px, y + 2, s, i, len - i, COL_KW); break; }
 if (isalpha((unsigned char)s[i]) || s[i] == '_') {
 int st = i;
-while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '_' || (lang == LANG_CSS && s[i] == '-'))) i++;
+while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '_' || ((lang == LANG_CSS || lang == LANG_PS) && s[i] == '-'))) i++;
 char word[128];
 int wl = i - st;
 if (wl > 127) wl = 127;
@@ -1189,15 +1222,15 @@ else {
 int inBlock = (t->cmt && li < t->lineCap && t->cmt[li]) ? 1 : 0;
 int inStr = 0; char strQ = 0;
 for (int pi = 0; pi < st;) {
-if (lang == LANG_PY) {
+if (lang == LANG_PY || lang == LANG_SH || lang == LANG_PS) {
 if (s[pi] == '#') { inStr = -1; break; }
 if (s[pi] == '"' && pi + 2 < st && s[pi + 1] == '"' && s[pi + 2] == '"') { pi += 3; while (pi < st && !(s[pi] == '"' && pi + 2 < st && s[pi + 1] == '"' && s[pi + 2] == '"')) pi++; if (pi < st) pi += 3; continue; }
 if (s[pi] == '\'' && pi + 2 < st && s[pi + 1] == '\'' && s[pi + 2] == '\'') { pi += 3; while (pi < st && !(s[pi] == '\'' && pi + 2 < st && s[pi + 1] == '\'' && s[pi + 2] == '\'')) pi++; if (pi < st) pi += 3; continue; }
 }
 if (inBlock) { if (s[pi] == '*' && pi + 1 < st && s[pi + 1] == '/') { inBlock = 0; pi += 2; } else pi++; continue; }
 if (inStr) { if (s[pi] == '\\' && pi + 1 < st) pi += 2; else if (s[pi] == strQ) { inStr = 0; pi++; } else pi++; continue; }
-if (s[pi] == '/' && pi + 1 < st && s[pi + 1] == '/' && lang != LANG_PY && lang != LANG_CSS) { inStr = -1; break; }
-if (s[pi] == '/' && pi + 1 < st && s[pi + 1] == '*' && lang != LANG_PY) { inBlock = 1; pi += 2; continue; }
+if (s[pi] == '/' && pi + 1 < st && s[pi + 1] == '/' && lang != LANG_PY && lang != LANG_CSS && lang != LANG_SH && lang != LANG_PS && lang != LANG_BAT && lang != LANG_MD && lang != LANG_JSON) { inStr = -1; break; }
+if (s[pi] == '/' && pi + 1 < st && s[pi + 1] == '*' && lang != LANG_PY && lang != LANG_SH && lang != LANG_PS && lang != LANG_BAT && lang != LANG_MD && lang != LANG_JSON) { inBlock = 1; pi += 2; continue; }
 if (s[pi] == '"' || s[pi] == '\'') { inStr = 1; strQ = s[pi]; pi++; continue; }
 pi++;
 }
@@ -1207,7 +1240,7 @@ else if (inBlock) { int bs = i; while (i < en && !(s[i] == '*' && i + 1 < en && 
 else if (inStr) { int bs = i; while (i < en) { if (s[i] == '\\' && i + 1 < en) { i += 2; continue; } if (s[i] == strQ) { i++; break; } i++; } DrawTok(hdc, ED_GUTTER_W, y + 2, s, bs, i - bs, COL_STR); }
 while (i < en) {
 int px = ED_GUTTER_W + PrefixW(hdc, s + st, i - st);
-if (lang == LANG_PY) {
+if (lang == LANG_PY || lang == LANG_SH || lang == LANG_PS) {
 if (s[i] == '#') { DrawTok(hdc, px, y + 2, s, i, en - i, COL_CMT); break; }
 if (s[i] == '"' && i + 2 < en && s[i + 1] == '"' && s[i + 2] == '"') { int bs = i; i += 3; while (i < en && !(s[i] == '"' && i + 2 < en && s[i + 1] == '"' && s[i + 2] == '"')) i++; if (i < en) i += 3; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_STR); continue; }
 if (s[i] == '\'' && i + 2 < en && s[i + 1] == '\'' && s[i + 2] == '\'') { int bs = i; i += 3; while (i < en && !(s[i] == '\'' && i + 2 < en && s[i + 1] == '\'' && s[i + 2] == '\'')) i++; if (i < en) i += 3; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_STR); continue; }
@@ -1216,8 +1249,8 @@ if (s[i] == '@') { int bs = i++; while (i < en && (isalnum((unsigned char)s[i]) 
 if (lang == LANG_CSS && (s[i] == '.' || s[i] == '#')) { int bs = i++; while (i < en && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '-')) i++; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_FN); continue; }
 if (lang == LANG_ZIG && s[i] == '@') { int bs = i++; while (i < en && (isalnum((unsigned char)s[i]) || s[i] == '_')) i++; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_KW); continue; }
 if (inBlock) { int bs = i; while (i < en && !(s[i] == '*' && i + 1 < en && s[i + 1] == '/')) i++; if (i < en) i += 2; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_CMT); inBlock = 0; continue; }
-if (s[i] == '/' && i + 1 < en && s[i + 1] == '/' && lang != LANG_PY && lang != LANG_CSS) { DrawTok(hdc, px, y + 2, s, i, en - i, COL_CMT); break; }
-if (s[i] == '/' && i + 1 < en && s[i + 1] == '*' && lang != LANG_PY) { int bs = i; i += 2; inBlock = 1; while (i < en && !(s[i] == '*' && i + 1 < en && s[i + 1] == '/')) i++; if (i < en) { i += 2; inBlock = 0; } DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_CMT); continue; }
+if (s[i] == '/' && i + 1 < en && s[i + 1] == '/' && lang != LANG_PY && lang != LANG_CSS && lang != LANG_SH && lang != LANG_PS && lang != LANG_BAT && lang != LANG_MD && lang != LANG_JSON) { DrawTok(hdc, px, y + 2, s, i, en - i, COL_CMT); break; }
+if (s[i] == '/' && i + 1 < en && s[i + 1] == '*' && lang != LANG_PY && lang != LANG_SH && lang != LANG_PS && lang != LANG_BAT && lang != LANG_MD && lang != LANG_JSON) { int bs = i; i += 2; inBlock = 1; while (i < en && !(s[i] == '*' && i + 1 < en && s[i + 1] == '/')) i++; if (i < en) { i += 2; inBlock = 0; } DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_CMT); continue; }
 if (lang == LANG_HTML && s[i] == '<') { int bs = i; while (i < en && s[i] != '>') i++; if (i < en) i++; DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_KW); continue; }
 if (s[i] == '#' && (lang == LANG_C || lang == LANG_CPP)) { DrawTok(hdc, px, y + 2, s, i, en - i, COL_PRE); break; }
 if (s[i] == '"' || s[i] == '\'') { char q = s[i]; int bs = i++; while (i < en) { if (s[i] == '\\' && i + 1 < en) { i += 2; continue; } if (s[i] == q) { i++; break; } i++; } DrawTok(hdc, px, y + 2, s, bs, i - bs, COL_STR); continue; }
@@ -2784,4 +2817,4 @@ return (int)msg.wParam;
 
 
 
-                                                                                                                        
+                                                                                                                 
